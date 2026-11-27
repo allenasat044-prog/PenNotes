@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { Vault } from "./vault/vault";
+import { NOTE_EXT, Vault } from "./vault/vault";
 import { FsaAdapter } from "./vault/fsaAdapter";
+import { ElectronAdapter } from "./vault/electronAdapter";
 import { loadHandle, saveHandle } from "./vault/handleStore";
 import type { TreeNode } from "./vault/types";
 import NoteView from "./NoteView";
+import { useDialogs } from "./ui/Dialogs";
+import { flushAll } from "./flushRegistry";
 
-const supported = "showDirectoryPicker" in window;
+const webSupported = "showDirectoryPicker" in window;
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 
 function Tree({ nodes, current, onFolder, onNote }: { nodes: TreeNode[]; current: string; onFolder: (p: string) => void; onNote: (n: TreeNode) => void }) {
   return (
@@ -21,7 +25,6 @@ function Tree({ nodes, current, onFolder, onNote }: { nodes: TreeNode[]; current
     </ul>
   );
 }
-
 const find = (nodes: TreeNode[], path: string): TreeNode[] | undefined => {
   if (!path) return nodes;
   for (const n of nodes) {
@@ -29,6 +32,10 @@ const find = (nodes: TreeNode[], path: string): TreeNode[] | undefined => {
     const r = n.children && find(n.children, path);
     if (r) return r;
   }
+};
+const folderPaths = (nodes: TreeNode[], out: string[] = []) => {
+  for (const n of nodes) if (n.kind === "folder") { out.push(n.path); folderPaths(n.children ?? [], out); }
+  return out;
 };
 
 export default function App() {
@@ -39,52 +46,96 @@ export default function App() {
   const [dir, setDir] = useState("");
   const [open, setOpen] = useState<TreeNode | null>(null);
   const [error, setError] = useState("");
+  const dlg = useDialogs();
 
-  useEffect(() => { loadHandle().then(setSaved).catch(() => {}); }, []);
-
-  const refresh = useCallback(async (v = vault) => { if (v) setTree(await v.tree()); }, [vault]);
+  const refresh = useCallback(async () => { if (vault) setTree(await vault.tree()); }, [vault]);
   const run = async (fn: () => Promise<unknown>) => {
-    try { setError(""); await fn(); await refresh(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    try { setError(""); await fn(); await refresh(); } catch (e) { setError(msg(e)); }
   };
-
-  const mount = async (h: FileSystemDirectoryHandle) => {
-    const v = new Vault(new FsaAdapter(h));
-    setVault(v); setVaultName(h.name); setDir(""); setOpen(null);
+  const mount = async (v: Vault, name: string) => {
+    await flushAll();
+    setVault(v); setVaultName(name); setDir(""); setOpen(null);
     setTree(await v.tree());
   };
-  const pick = async () => {
-    const h = await (window as any).showDirectoryPicker({ mode: "readwrite" });
-    await saveHandle(h); setSaved(h); await mount(h);
+
+  // --- desktop (Electron) vs browser fallback ---
+  const mountNative = async (info: { name: string }) => mount(new Vault(new ElectronAdapter()), info.name);
+  const pickWeb = async () => {
+    const h: FileSystemDirectoryHandle = await (window as any).showDirectoryPicker({ mode: "readwrite" });
+    await saveHandle(h); setSaved(h); await mount(new Vault(new FsaAdapter(h)), h.name);
   };
-  const reopen = async () => {
-    if (!saved) return;
-    if ((await (saved as any).requestPermission({ mode: "readwrite" })) === "granted") await mount(saved);
+  const reopenWeb = async () => {
+    if (saved && (await (saved as any).requestPermission({ mode: "readwrite" })) === "granted") await mount(new Vault(new FsaAdapter(saved)), saved.name);
   };
+  const changeVault = async () => {
+    if (window.pen) { const info = await window.pen.vault.choose(); if (info) await mountNative(info); }
+    else await pickWeb();
+  };
+  const newNote = () => {
+    if (!vault) return;
+    run(async () => {
+      const p = await vault.createNote(dir);
+      setOpen({ name: p.split("/").pop()!.slice(0, -NOTE_EXT.length), path: p, kind: "note" });
+    });
+  };
+
+  useEffect(() => {
+    if (window.pen) window.pen.vault.get().then(mountNative).catch((e) => setError(msg(e)));
+    else loadHandle().then(setSaved).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // main process asks us to save before the window closes
+  useEffect(() => window.pen?.onMenu(async (cmd) => { if (cmd === "flush") { await flushAll(); window.pen!.flushed(); } }), []);
+  useEffect(() => window.pen?.onMenu((cmd) => {
+    if (cmd === "new-note") newNote();
+    if (cmd === "change-vault") changeVault().catch((e) => setError(msg(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [vault, dir]);
 
   if (!vault) {
     return (
       <main className="welcome">
-        <h1>Your notes stay on this device.</h1>
-        <p>Choose a folder to hold your notes. Nothing is uploaded and no account is needed.</p>
-        {!supported && <p className="error">This browser can't open local folders. Use Chrome or Edge for now; the desktop app comes later.</p>}
-        <div className="row">
-          <button className="primary" disabled={!supported} onClick={() => pick().catch(() => {})}>Choose notes folder</button>
-          {saved && <button disabled={!supported} onClick={() => reopen().catch(() => {})}>Reopen “{saved.name}”</button>}
-        </div>
+        {window.pen ? (
+          <><h1>Opening your notes…</h1>{error && <p className="error">{error}</p>}</>
+        ) : (
+          <>
+            <h1>Your notes stay on this device.</h1>
+            <p>Choose a folder to hold your notes. Nothing is uploaded and no account is needed.</p>
+            {!webSupported && <p className="error">This browser can't open local folders. Use Chrome or Edge, or the desktop app.</p>}
+            <div className="row">
+              <button className="primary" disabled={!webSupported} onClick={() => pickWeb().catch(() => {})}>Choose notes folder</button>
+              {saved && <button disabled={!webSupported} onClick={() => reopenWeb().catch(() => {})}>Reopen “{saved.name}”</button>}
+            </div>
+          </>
+        )}
       </main>
     );
   }
 
   const here = find(tree, dir) ?? [];
   const crumbs = dir ? dir.split("/") : [];
-  const ask = (msg: string, def = "") => window.prompt(msg, def)?.trim();
+  const rename = async (n: TreeNode) => { const v = await dlg.ask(`Rename ${n.kind}`, n.name, "Rename"); if (v) run(() => vault.rename(n.path, v, n.kind)); };
+  const move = async (n: TreeNode) => {
+    const opts = [{ value: "", label: "Top level" }, ...folderPaths(tree).filter((p) => p !== n.path && !p.startsWith(n.path + "/")).map((p) => ({ value: p, label: p }))];
+    const v = await dlg.choose(`Move “${n.name}” to`, opts);
+    if (v !== null) run(() => vault.moveTo(n.path, v));
+  };
+  const del = async (n: TreeNode) => { if (await dlg.confirm(`Delete “${n.name}”?`, "This can't be undone.", "Delete")) run(() => vault.remove(n.path)); };
+  const newFolder = async () => { const v = await dlg.ask("New folder", "New folder", "Create"); if (v) run(() => vault.createFolder(dir, v)); };
+  const goDir = (p: string) => { setDir(p); setOpen(null); };
 
   return (
     <div className="app">
       <aside className="side">
         <h1>{vaultName}</h1>
-        <button className={dir === "" ? "on root" : "root"} onClick={() => { setDir(""); setOpen(null); }}>All notes</button>
-        <Tree nodes={tree} current={dir} onFolder={(p) => { setDir(p); setOpen(null); }} onNote={(n) => { setDir(n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : ""); setOpen(n); }} />
+        <button className={dir === "" ? "on root" : "root"} onClick={() => goDir("")}>All notes</button>
+        <div className="tree-wrap">
+          <Tree nodes={tree} current={dir} onFolder={goDir} onNote={(n) => { setDir(n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : ""); setOpen(n); }} />
+        </div>
+        <div className="foot">
+          {window.pen && <button onClick={() => window.pen!.vault.reveal()}>Show folder in Files</button>}
+          <button onClick={() => changeVault().catch((e) => setError(msg(e)))}>Change notes folder…</button>
+        </div>
       </aside>
       <main className="main">
         {open ? (
@@ -93,12 +144,12 @@ export default function App() {
           <>
             <header className="bar">
               <nav className="crumbs">
-                <button onClick={() => setDir("")}>{vaultName}</button>
-                {crumbs.map((c, i) => <button key={i} onClick={() => setDir(crumbs.slice(0, i + 1).join("/"))}>/ {c}</button>)}
+                <button onClick={() => goDir("")}>{vaultName}</button>
+                {crumbs.map((c, i) => <button key={i} onClick={() => goDir(crumbs.slice(0, i + 1).join("/"))}>/ {c}</button>)}
               </nav>
               <div className="row">
-                <button onClick={() => run(() => vault.createFolder(dir))}>New folder</button>
-                <button className="primary" onClick={() => run(async () => { const p = await vault.createNote(dir); setOpen({ name: p.split("/").pop()!.replace(".note.json", ""), path: p, kind: "note" }); })}>New note</button>
+                <button onClick={newFolder}>New folder</button>
+                <button className="primary" onClick={newNote}>New note</button>
               </div>
             </header>
             {error && <p className="error" role="alert">{error}</p>}
@@ -106,14 +157,14 @@ export default function App() {
             <ul className="grid">
               {here.map((n) => (
                 <li key={n.path} className={`card ${n.kind}`}>
-                  <button className="face" onClick={() => (n.kind === "folder" ? setDir(n.path) : setOpen(n))}>
+                  <button className="face" onClick={() => (n.kind === "folder" ? goDir(n.path) : setOpen(n))}>
                     <span className="kind">{n.kind === "folder" ? "Folder" : "Note"}</span>
                     <span className="name">{n.name}</span>
                   </button>
                   <div className="acts">
-                    <button onClick={() => { const v = ask("Rename to:", n.name); if (v) run(() => vault.rename(n.path, v, n.kind)); }}>Rename</button>
-                    <button onClick={() => { const v = ask("Move to folder path (blank = top level):", ""); if (v !== undefined) run(() => vault.moveTo(n.path, v)); }}>Move</button>
-                    <button onClick={() => { if (confirm(`Delete “${n.name}”? This can't be undone.`)) run(() => vault.remove(n.path)); }}>Delete</button>
+                    <button onClick={() => rename(n)}>Rename</button>
+                    <button onClick={() => move(n)}>Move</button>
+                    <button onClick={() => del(n)}>Delete</button>
                   </div>
                 </li>
               ))}
@@ -121,6 +172,7 @@ export default function App() {
           </>
         )}
       </main>
+      {dlg.node}
     </div>
   );
 }

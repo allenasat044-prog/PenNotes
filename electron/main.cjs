@@ -1,0 +1,125 @@
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const path = require("path");
+const fs = require("fs/promises");
+const fsSync = require("fs");
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+// ---------- config (window size + chosen vault), stored in the OS app-data folder ----------
+let cfg = { vault: null, bounds: { width: 1280, height: 800 } };
+const cfgFile = () => path.join(app.getPath("userData"), "config.json");
+const loadCfg = () => { try { cfg = { ...cfg, ...JSON.parse(fsSync.readFileSync(cfgFile(), "utf8")) }; } catch {} };
+const saveCfg = () => { try { fsSync.mkdirSync(path.dirname(cfgFile()), { recursive: true }); fsSync.writeFileSync(cfgFile(), JSON.stringify(cfg)); } catch (e) { console.error(e); } };
+
+// ---------- vault root: all file access is confined to this folder ----------
+let root = "";
+async function ensureRoot() {
+  root = cfg.vault || path.join(app.getPath("documents"), "PenNotes Vault");
+  await fs.mkdir(root, { recursive: true });
+  return { root, name: path.basename(root) };
+}
+function safe(rel = "") {
+  const p = path.resolve(root, ...String(rel).split("/").filter(Boolean));
+  if (p !== root && !p.startsWith(root + path.sep)) throw new Error("Path is outside the notes folder.");
+  return p;
+}
+const exists = (p) => fs.access(p).then(() => true, () => false);
+
+let win = null;
+
+ipcMain.handle("vault:get", () => ensureRoot());
+ipcMain.handle("vault:choose", async () => {
+  const r = await dialog.showOpenDialog(win, { title: "Choose notes folder", properties: ["openDirectory", "createDirectory"] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  cfg.vault = r.filePaths[0];
+  saveCfg();
+  return ensureRoot();
+});
+ipcMain.handle("vault:reveal", () => shell.openPath(root));
+
+ipcMain.handle("fs:list", async (_e, dir) => {
+  const ents = await fs.readdir(safe(dir), { withFileTypes: true });
+  return ents.filter((d) => d.isFile() || d.isDirectory()).map((d) => ({ name: d.name, kind: d.isDirectory() ? "directory" : "file" }));
+});
+ipcMain.handle("fs:read", (_e, p) => fs.readFile(safe(p), "utf8"));
+// Atomic write: temp file in the same folder -> fsync -> rename over the target.
+ipcMain.handle("fs:write", async (_e, p, data) => {
+  const file = safe(p);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  const h = await fs.open(tmp, "w");
+  try { await h.writeFile(data, "utf8"); await h.sync(); } finally { await h.close(); }
+  await fs.rename(tmp, file);
+});
+ipcMain.handle("fs:exists", (_e, p) => exists(safe(p)));
+ipcMain.handle("fs:mkdir", (_e, p) => fs.mkdir(safe(p), { recursive: true }));
+ipcMain.handle("fs:remove", (_e, p) => {
+  const f = safe(p);
+  if (f === root) throw new Error("Can't delete the notes folder itself.");
+  return fs.rm(f, { recursive: true, force: true });
+});
+ipcMain.handle("fs:move", async (_e, from, to) => {
+  const a = safe(from), b = safe(to);
+  if (b.startsWith(a + path.sep)) throw new Error("Can't move a folder into itself.");
+  if (await exists(b)) throw new Error("A file or folder with that name already exists.");
+  await fs.mkdir(path.dirname(b), { recursive: true });
+  await fs.rename(a, b);
+});
+
+// ---------- window ----------
+function createWindow() {
+  win = new BrowserWindow({
+    ...cfg.bounds, minWidth: 800, minHeight: 560, title: "PenNotes", backgroundColor: "#e9edf1",
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: "deny" }; });
+  win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("file:") && !url.startsWith(process.env.VITE_DEV_URL || "file:")) e.preventDefault(); });
+
+  // Data safety: before closing, ask the renderer to flush any pending autosave (max 2 s).
+  let closing = false;
+  win.on("close", (e) => {
+    cfg.bounds = win.getBounds();
+    saveCfg();
+    if (closing) return;
+    e.preventDefault();
+    closing = true;
+    const done = () => { clearTimeout(t); ipcMain.removeListener("flushed", done); if (win && !win.isDestroyed()) win.close(); };
+    const t = setTimeout(done, 2000);
+    ipcMain.once("flushed", done);
+    win.webContents.send("menu", "flush");
+  });
+  win.on("closed", () => { win = null; });
+
+  if (process.env.VITE_DEV_URL) win.loadURL(process.env.VITE_DEV_URL);
+  else win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
+}
+
+function buildMenu() {
+  const send = (cmd) => () => win && win.webContents.send("menu", cmd);
+  const mac = process.platform === "darwin";
+  const template = [
+    ...(mac ? [{ role: "appMenu" }] : []),
+    { label: "File", submenu: [
+      { label: "New Note", accelerator: "CmdOrCtrl+N", click: send("new-note") },
+      { type: "separator" },
+      { label: "Change Notes Folder…", click: send("change-vault") },
+      { label: "Show Notes Folder in Files", click: () => root && shell.openPath(root) },
+      { type: "separator" },
+      mac ? { role: "close" } : { role: "quit" },
+    ] },
+    { role: "editMenu" },
+    { label: "View", submenu: [{ role: "togglefullscreen" }, ...(app.isPackaged ? [] : [{ role: "reload" }, { role: "toggleDevTools" }])] },
+    { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.whenReady().then(async () => {
+  loadCfg();
+  await ensureRoot();
+  buildMenu();
+  createWindow();
+  app.on("activate", () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+});
+app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });

@@ -11,7 +11,7 @@ const uid = () => crypto.randomUUID();
 
 export function newNote(): NoteDoc {
   const now = Date.now();
-  return { version: 1, id: uid(), createdAt: now, updatedAt: now, pages: [{ id: uid(), strokes: [] }], scratch: "" };
+  return { version: 1, id: uid(), createdAt: now, updatedAt: now, pages: [{ id: uid(), strokes: [] }] };
 }
 
 /** Note title = file name (without .note.json). One file per note. */
@@ -63,6 +63,9 @@ export class Vault {
   async loadNote(path: string): Promise<NoteDoc> {
     const doc = JSON.parse(await this.fs.read(path)) as NoteDoc;
     if (doc.version !== 1) throw new Error(`Unsupported note version ${doc.version}`);
+    delete (doc as unknown as Record<string, unknown>).scratch; // Stage 1 leftover
+    if (!doc.pages?.length) doc.pages = [{ id: uid(), strokes: [] }];
+    doc.pages.forEach((p) => { if (!Array.isArray(p.strokes)) p.strokes = []; });
     return doc;
   }
   saveNote(path: string, doc: NoteDoc) { return this.fs.write(path, JSON.stringify(doc)); }

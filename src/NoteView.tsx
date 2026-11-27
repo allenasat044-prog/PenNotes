@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Vault } from "./vault/vault";
-import type { NoteDoc } from "./vault/types";
+import type { NoteDoc, Stroke, View } from "./vault/types";
+import InkCanvas from "./ink/InkCanvas";
+import { registerFlush } from "./flushRegistry";
 
 type Status = "saved" | "saving" | "unsaved";
 const label: Record<Status, string> = { saved: "Saved", saving: "Saving…", unsaved: "Unsaved changes" };
@@ -30,18 +32,21 @@ export default function NoteView({ vault, path, title, onClose }: { vault: Vault
   useEffect(() => {
     vault.loadNote(path).then((d) => { latest.current = d; setDoc(d); }).catch((e) => setError(String(e)));
     const warn = (e: BeforeUnloadEvent) => { if (dirty.current) { flush(); e.preventDefault(); } };
-    window.addEventListener("beforeunload", warn);
-    return () => { window.removeEventListener("beforeunload", warn); flush(); };
+    if (!window.pen) window.addEventListener("beforeunload", warn); // desktop app flushes via main process instead
+    const unregister = registerFlush(flush);
+    return () => { window.removeEventListener("beforeunload", warn); unregister(); flush(); };
   }, [vault, path, flush]);
 
-  const edit = (scratch: string) => {
-    latest.current = { ...latest.current!, scratch };
-    setDoc(latest.current);
+  const onStrokes = (strokes: Stroke[]) => {
+    const d = latest.current!;
+    latest.current = { ...d, pages: [{ ...d.pages[0], strokes }, ...d.pages.slice(1)] };
     dirty.current = true;
     setStatus("unsaved");
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(flush, 800);
   };
+
+  const onView = (view: View) => { if (latest.current) latest.current = { ...latest.current, view }; }; // not "dirty": rides along with the next ink save
 
   return (
     <section className="note">
@@ -51,13 +56,7 @@ export default function NoteView({ vault, path, title, onClose }: { vault: Vault
         <span className={`status ${status}`} role="status">{label[status]}</span>
       </header>
       {error && <p className="error">{error}</p>}
-      {doc && (
-        <div className="paper">
-          <p className="hint">Ink canvas arrives in Stage 2. This box only proves that saving works.</p>
-          <textarea value={doc.scratch} onChange={(e) => edit(e.target.value)} placeholder="Type anything, close the app, reopen it." />
-          <p className="meta">{doc.pages.length} page · created {new Date(doc.createdAt).toLocaleString()}</p>
-        </div>
-      )}
+      {doc && <InkCanvas initial={doc.pages[0].strokes} view={doc.view} onChange={onStrokes} onView={onView} />}
     </section>
   );
 }
