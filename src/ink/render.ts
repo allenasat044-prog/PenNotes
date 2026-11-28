@@ -30,9 +30,10 @@ function outlineToSvg(p: number[][]): string {
 }
 
 export function buildPath(s: Stroke, final: boolean): Path2D {
+  const hl = s.tool === "highlighter"; // highlighter: constant width, no pressure
   const outline = getStroke(s.points, {
-    size: s.width, thinning: 0.6, smoothing: 0.5, streamline: 0.5,
-    simulatePressure: !!s.simulatePressure, last: final,
+    size: s.width, thinning: hl ? 0 : 0.6, smoothing: 0.5, streamline: 0.5,
+    simulatePressure: hl ? false : !!s.simulatePressure, last: final,
   });
   return new Path2D(outlineToSvg(outline));
 }
@@ -58,9 +59,12 @@ export function applyCamera(ctx: CanvasRenderingContext2D, c: Camera, dpr: numbe
   const s = c.zoom * dpr;
   ctx.setTransform(s, 0, 0, s, -c.x * s, -c.y * s);
 }
+export const HL_ALPHA = 0.38;
 export function paintStroke(ctx: CanvasRenderingContext2D, s: Stroke, final = true) {
+  ctx.globalAlpha = s.tool === "highlighter" ? HL_ALPHA : 1;
   ctx.fillStyle = s.color;
   ctx.fill(final ? committedPath(s) : buildPath(s, false));
+  ctx.globalAlpha = 1;
 }
 export function clear(ctx: CanvasRenderingContext2D) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -71,7 +75,7 @@ const GRID = 32, LOD_ZOOM = 0.35, MIN_PX = 0.7;
 export interface PaintStats { drawn: number; total: number; candidates: number }
 
 /** Full redraw of what is visible: dot grid + strokes found through the spatial index. */
-export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: Camera, dpr: number): PaintStats {
+export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: Camera, dpr: number, hidden?: Set<Stroke> | null): PaintStats {
   clear(ctx);
   applyCamera(ctx, c, dpr);
   const vw = ctx.canvas.width / dpr / c.zoom, vh = ctx.canvas.height / dpr / c.zoom;
@@ -85,15 +89,20 @@ export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: 
   const lod = c.zoom < LOD_ZOOM;
   if (lod) { ctx.lineCap = "round"; ctx.lineJoin = "round"; }
   let drawn = 0;
-  for (const s of visible) {
-    const b = strokeBounds(s);
-    if ((b.maxX - b.minX) * c.zoom < MIN_PX && (b.maxY - b.minY) * c.zoom < MIN_PX) continue; // sub-pixel: invisible
-    drawn++;
-    if (lod) {
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = Math.max(s.width * 0.8, 1 / c.zoom);
-      ctx.stroke(lowPath(s));
-    } else paintStroke(ctx, s);
+  for (const pass of [0, 1]) { // pass 0: highlighters (under), pass 1: pens
+    for (const s of visible) {
+      if ((s.tool === "highlighter") !== (pass === 0) || hidden?.has(s)) continue;
+      const b = strokeBounds(s);
+      if ((b.maxX - b.minX) * c.zoom < MIN_PX && (b.maxY - b.minY) * c.zoom < MIN_PX) continue; // sub-pixel: invisible
+      drawn++;
+      if (lod) {
+        ctx.globalAlpha = s.tool === "highlighter" ? HL_ALPHA : 1;
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = Math.max(s.width * 0.8, 1 / c.zoom);
+        ctx.stroke(lowPath(s));
+        ctx.globalAlpha = 1;
+      } else paintStroke(ctx, s);
+    }
   }
   return { drawn, total: index.size, candidates: visible.length };
 }

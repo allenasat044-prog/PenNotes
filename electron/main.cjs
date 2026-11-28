@@ -107,7 +107,11 @@ function buildMenu() {
       { type: "separator" },
       mac ? { role: "close" } : { role: "quit" },
     ] },
-    { role: "editMenu" },
+    { label: "Edit", submenu: [
+      { label: "Undo", accelerator: "CmdOrCtrl+Z", click: send("undo") },
+      { label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: send("redo") },
+      { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" },
+    ] },
     { label: "View", submenu: [{ role: "togglefullscreen" }, ...(app.isPackaged ? [] : [{ role: "reload" }, { role: "toggleDevTools" }])] },
     { role: "windowMenu" },
   ];

@@ -6,7 +6,7 @@ import { loadHandle, saveHandle } from "./vault/handleStore";
 import type { TreeNode } from "./vault/types";
 import NoteView from "./NoteView";
 import { useDialogs } from "./ui/Dialogs";
-import { flushAll } from "./flushRegistry";
+import { flushAll, runEditor } from "./flushRegistry";
 
 const webSupported = "showDirectoryPicker" in window;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -87,6 +87,10 @@ export default function App() {
   // main process asks us to save before the window closes
   useEffect(() => window.pen?.onMenu(async (cmd) => { if (cmd === "flush") { await flushAll(); window.pen!.flushed(); } }), []);
   useEffect(() => window.pen?.onMenu((cmd) => {
+    if (cmd === "undo" || cmd === "redo") {
+      const a = document.activeElement;
+      if (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) document.execCommand(cmd); else runEditor(cmd);
+    }
     if (cmd === "new-note") newNote();
     if (cmd === "change-vault") changeVault().catch((e) => setError(msg(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps

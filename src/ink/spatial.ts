@@ -11,10 +11,13 @@ export class StrokeIndex {
   private big: Stroke[] = [];
   private order = new Map<Stroke, number>(); // insertion order = paint order (z-order)
   private all: Rect | null = null;
+  private dirty = false;
+  private next = 0;
   get size() { return this.order.size; }
+  has(s: Stroke) { return this.order.has(s); }
 
   add(s: Stroke) {
-    this.order.set(s, this.order.size);
+    this.order.set(s, this.next++);
     const b = strokeBounds(s);
     this.all = this.all
       ? { minX: Math.min(this.all.minX, b.minX), minY: Math.min(this.all.minY, b.minY), maxX: Math.max(this.all.maxX, b.maxX), maxY: Math.max(this.all.maxY, b.maxY) }
@@ -25,6 +28,21 @@ export class StrokeIndex {
       const k = key(x, y);
       const c = this.cells.get(k);
       if (c) c.push(s); else this.cells.set(k, [s]);
+    }
+  }
+
+  remove(s: Stroke) {
+    if (!this.order.delete(s)) return;
+    this.dirty = true; // `all` is recomputed lazily
+    const b = strokeBounds(s);
+    const x0 = Math.floor(b.minX / CELL), x1 = Math.floor(b.maxX / CELL), y0 = Math.floor(b.minY / CELL), y1 = Math.floor(b.maxY / CELL);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > BIG) { const i = this.big.indexOf(s); if (i >= 0) this.big.splice(i, 1); return; }
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+      const k = key(x, y), c = this.cells.get(k);
+      if (!c) continue;
+      const i = c.indexOf(s);
+      if (i >= 0) c.splice(i, 1);
+      if (!c.length) this.cells.delete(k);
     }
   }
 
@@ -44,5 +62,15 @@ export class StrokeIndex {
   }
 
   /** Bounds of all ink, or null if empty. */
-  bounds(): Rect | null { return this.all; }
+  bounds(): Rect | null {
+    if (this.dirty) {
+      this.dirty = false;
+      this.all = null;
+      for (const s of this.order.keys()) {
+        const b = strokeBounds(s);
+        this.all = this.all ? { minX: Math.min(this.all.minX, b.minX), minY: Math.min(this.all.minY, b.minY), maxX: Math.max(this.all.maxX, b.maxX), maxY: Math.max(this.all.maxY, b.maxY) } : { ...b };
+      }
+    }
+    return this.all;
+  }
 }

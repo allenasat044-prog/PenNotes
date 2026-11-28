@@ -1,0 +1,71 @@
+export type ToolName = "pen" | "highlighter" | "eraser" | "lasso";
+export interface Settings {
+  tool: ToolName; penColor: string; penWidth: number; hlColor: string; hlWidth: number;
+  eraserMode: "stroke" | "pixel"; eraserSize: number; snap: boolean;
+}
+export const DEFAULTS: Settings = { tool: "pen", penColor: "#17202b", penWidth: 4, hlColor: "#ffd43b", hlWidth: 22, eraserMode: "pixel", eraserSize: 14, snap: true };
+export const loadSettings = (): Settings => {
+  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem("pen.settings") || "{}"), tool: "pen" }; } catch { return DEFAULTS; }
+};
+export const saveSettings = (s: Settings) => { try { localStorage.setItem("pen.settings", JSON.stringify(s)); } catch { /* ignore */ } };
+
+const PEN_COLORS = ["#17202b", "#2554d6", "#d92d20", "#1f9d55", "#f08c00", "#8a3ffc"];
+const HL_COLORS = ["#ffd43b", "#69db7c", "#ff8787", "#74c0fc", "#da77f2"];
+const PEN_W = [2, 4, 8], HL_W = [14, 22, 34], ER_SIZES = [8, 14, 28];
+const TOOLS: { id: ToolName; label: string; key: string }[] = [
+  { id: "pen", label: "Pen", key: "P" }, { id: "highlighter", label: "Highlighter", key: "H" },
+  { id: "eraser", label: "Eraser", key: "E" }, { id: "lasso", label: "Select", key: "L" },
+];
+
+interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void }
+
+export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del }: Props) {
+  const hl = s.tool === "highlighter", drawing = s.tool === "pen" || hl;
+  const colors = hl ? HL_COLORS : PEN_COLORS, color = hl ? s.hlColor : s.penColor;
+  const widths = hl ? HL_W : PEN_W, width = hl ? s.hlWidth : s.penWidth;
+  return (
+    <div className="toolbar" role="toolbar" aria-label="Drawing tools">
+      <div className="seg">
+        {TOOLS.map((t) => (
+          <button key={t.id} aria-pressed={s.tool === t.id} title={`${t.label} (${t.key})`} onClick={() => patch({ tool: t.id })}>{t.label}</button>
+        ))}
+      </div>
+      {drawing && (
+        <>
+          <div className="seg">
+            {colors.map((c) => (
+              <button key={c} className="sw" style={{ background: c }} aria-label={`Color ${c}`} aria-pressed={color === c} onClick={() => patch(hl ? { hlColor: c } : { penColor: c })} />
+            ))}
+          </div>
+          <div className="seg">
+            {widths.map((w) => (
+              <button key={w} className="wd" aria-label={`Width ${w}`} aria-pressed={width === w} onClick={() => patch(hl ? { hlWidth: w } : { penWidth: w })}>
+                <i style={{ width: Math.max(3, Math.min(20, w * (hl ? 0.55 : 1.8))), height: Math.max(3, Math.min(20, w * (hl ? 0.55 : 1.8))) }} />
+              </button>
+            ))}
+          </div>
+          <button aria-pressed={s.snap} className="toggle" title="Hold still at the end of a stroke to snap it to a straight line or circle" onClick={() => patch({ snap: !s.snap })}>Snap shapes</button>
+        </>
+      )}
+      {s.tool === "eraser" && (
+        <>
+          <div className="seg">
+            <button aria-pressed={s.eraserMode === "pixel"} onClick={() => patch({ eraserMode: "pixel" })}>Part of stroke</button>
+            <button aria-pressed={s.eraserMode === "stroke"} onClick={() => patch({ eraserMode: "stroke" })}>Whole stroke</button>
+          </div>
+          <div className="seg">
+            {ER_SIZES.map((z) => (
+              <button key={z} className="wd" aria-label={`Eraser size ${z}`} aria-pressed={s.eraserSize === z} onClick={() => patch({ eraserSize: z })}>
+                <i style={{ width: z * 0.7, height: z * 0.7, background: "transparent", border: "2px solid currentColor" }} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {s.tool === "lasso" && <button disabled={!selCount} onClick={del}>Delete{selCount ? ` (${selCount})` : ""}</button>}
+      <span className="grow" />
+      <button disabled={!canUndo} onClick={undo} title="Undo (Ctrl/Cmd+Z)">Undo</button>
+      <button disabled={!canRedo} onClick={redo} title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
+    </div>
+  );
+}

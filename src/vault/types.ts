@@ -2,7 +2,7 @@
 export type StrokePoint = [x: number, y: number, pressure: number, t: number];
 export interface Stroke {
   id: string;
-  tool: "pen"; // highlighter/eraser arrive in Stage 4
+  tool: "pen" | "highlighter";
   color: string;
   width: number; // world units (scales with zoom)
   t0: number; // Date.now() at stroke start (used for audio sync in Stage 8)
