@@ -12,6 +12,12 @@ export interface Stroke {
 export interface View { x: number; y: number; zoom: number }
 /** A note is one infinite page; `pages` stays an array for PDF import (Stage 7). */
 export interface Page { id: string; strokes: Stroke[] }
+/** Compact on-disk stroke (v2). `p` = base64 of zig-zag varint deltas of x*100, y*100, pressure*1000, t per point. */
+export interface StrokeRec { id: string; t: "p" | "h"; c: string; w: number; t0: number; s?: 1; n: number; b: [number, number, number, number]; p: string }
+/** Snapshot file `<Title>.note.json` (v2). Journal lines in `<Title>.note.journal` with q > seq are replayed on open. */
+export interface NoteFileV2 { version: 2; id: string; createdAt: number; updatedAt: number; seq: number; view?: View; pages: { id: string; strokes: StrokeRec[] }[] }
+export interface JournalLine { q: number; a?: StrokeRec[]; r?: string[]; v?: View }
+/** Legacy v1 file (Stages 1-4): full stroke objects. Still readable; rewritten as v2 on first save. */
 export interface NoteDoc {
   version: 1;
   id: string;

@@ -17,12 +17,11 @@ type Drag = { id: number; kind: "move" | "scale"; start: Pt; ax: number; ay: num
 
 /** Input model: pen & mouse use the active tool. Fingers pan (1) / pinch-zoom (2), ignored while a pen is near.
  *  Space+drag or middle mouse pans. Wheel pans; Ctrl/Cmd+wheel zooms. Pen eraser end = eraser. */
-export default function InkCanvas({ initial, view, onChange, onView }: { initial: Stroke[]; view?: View; onChange: (s: Stroke[]) => void; onView: (v: View) => void }) {
+export default function InkCanvas({ initial, view, onOp, onView }: { initial: Stroke[]; view?: View; onOp: (op: Op) => void; onView: (v: View) => void }) {
   const wrap = useRef<HTMLDivElement>(null);
   const baseEl = useRef<HTMLCanvasElement>(null);
   const liveEl = useRef<HTMLCanvasElement>(null);
-  const strokes = useRef<Stroke[]>(initial);
-  const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
+  const onOpRef = useRef(onOp); onOpRef.current = onOp;
   const onViewRef = useRef(onView); onViewRef.current = onView;
   const index = useRef<StrokeIndex>(null!);
   if (!index.current) { index.current = new StrokeIndex(); for (const st of initial) index.current.add(st); }
@@ -147,29 +146,24 @@ export default function InkCanvas({ initial, view, onChange, onView }: { initial
     setSelCount(list.length);
     scheduleLive();
   };
-  const arrApply = (rem: Stroke[], add: Stroke[]) => {
-    if (rem.length) { const set = new Set(rem); strokes.current = strokes.current.filter((s) => !set.has(s)); }
-    for (const s of add) strokes.current.push(s);
-  };
   const idxApply = (rem: Stroke[], add: Stroke[]) => { rem.forEach((s) => index.current.remove(s)); add.forEach((s) => index.current.add(s)); };
   const changed = () => {
     const sel = selRef.current;
     if (sel && sel.strokes.some((s) => !index.current.has(s))) setSelection(null);
     doPaint(); scheduleLive();
-    onChangeRef.current(strokes.current); // -> NoteView autosave
     setVer((v) => v + 1);
   };
   const commit = (op: Op, indexDone = false) => {
     if (!op.removed.length && !op.added.length) return;
-    arrApply(op.removed, op.added);
     if (!indexDone) idxApply(op.removed, op.added);
     hist.current.u.push(op);
     if (hist.current.u.length > MAX_HIST) hist.current.u.shift();
     hist.current.r = [];
+    onOpRef.current(op); // -> NoteSession journal
     changed();
   };
-  const undo = () => { const op = hist.current.u.pop(); if (!op) return; arrApply(op.added, op.removed); idxApply(op.added, op.removed); hist.current.r.push(op); changed(); };
-  const redo = () => { const op = hist.current.r.pop(); if (!op) return; arrApply(op.removed, op.added); idxApply(op.removed, op.added); hist.current.u.push(op); changed(); };
+  const undo = () => { const op = hist.current.u.pop(); if (!op) return; idxApply(op.added, op.removed); hist.current.r.push(op); onOpRef.current({ removed: op.added, added: op.removed }); changed(); };
+  const redo = () => { const op = hist.current.r.pop(); if (!op) return; idxApply(op.removed, op.added); hist.current.u.push(op); onOpRef.current(op); changed(); };
   const deleteSel = () => { const sel = selRef.current; if (sel) commit({ removed: sel.strokes, added: [] }); };
   const patch = (p: Partial<Settings>) => {
     setSettings((s) => { const n = { ...s, ...p }; saveSettings(n); return n; });

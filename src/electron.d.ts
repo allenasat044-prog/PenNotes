@@ -2,8 +2,9 @@ import type { DirEntry } from "./vault/types";
 export interface PenApi {
   vault: { get(): Promise<{ root: string; name: string }>; choose(): Promise<{ root: string; name: string } | null>; reveal(): Promise<string> };
   fs: {
-    list(dir: string): Promise<DirEntry[]>; read(p: string): Promise<string>; write(p: string, data: string): Promise<void>;
-    exists(p: string): Promise<boolean>; mkdir(p: string): Promise<void>; remove(p: string): Promise<void>; move(a: string, b: string): Promise<void>;
+    list(root: string, dir: string): Promise<DirEntry[]>; read(root: string, p: string): Promise<string>; write(root: string, p: string, data: string): Promise<void>;
+    append(root: string, p: string, data: string): Promise<void>; exists(root: string, p: string): Promise<boolean>; mkdir(root: string, p: string): Promise<void>;
+    remove(root: string, p: string): Promise<void>; move(root: string, a: string, b: string): Promise<void>;
   };
   onMenu(cb: (cmd: string) => void): () => void;
   flushed(): void;

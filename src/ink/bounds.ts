@@ -1,6 +1,8 @@
 import type { Stroke } from "../vault/types";
 export interface Rect { minX: number; minY: number; maxX: number; maxY: number }
 const cache = new WeakMap<Stroke, Rect>(); // strokes are immutable once committed
+/** Pre-seed a stroke's bounds (used by lazily-decoded strokes so indexing never decodes points). */
+export const setBounds = (s: Stroke, b: Rect) => { cache.set(s, b); };
 /** World-space bounding box, padded by stroke width (pressure can widen the line up to ~0.8 * width). */
 export function strokeBounds(s: Stroke): Rect {
   let b = cache.get(s);

@@ -12,15 +12,18 @@ const loadCfg = () => { try { cfg = { ...cfg, ...JSON.parse(fsSync.readFileSync(
 const saveCfg = () => { try { fsSync.mkdirSync(path.dirname(cfgFile()), { recursive: true }); fsSync.writeFileSync(cfgFile(), JSON.stringify(cfg)); } catch (e) { console.error(e); } };
 
 // ---------- vault root: all file access is confined to this folder ----------
-let root = "";
+let root = "";            // currently selected vault (menu actions)
+const roots = new Set();   // every vault the user has opened/chosen this run; the renderer may only touch these
 async function ensureRoot() {
   root = cfg.vault || path.join(app.getPath("documents"), "PenNotes Vault");
   await fs.mkdir(root, { recursive: true });
+  roots.add(root);
   return { root, name: path.basename(root) };
 }
-function safe(rel = "") {
-  const p = path.resolve(root, ...String(rel).split("/").filter(Boolean));
-  if (p !== root && !p.startsWith(root + path.sep)) throw new Error("Path is outside the notes folder.");
+function safe(r, rel = "") {
+  if (!roots.has(r)) throw new Error("Unknown notes folder.");
+  const p = path.resolve(r, ...String(rel).split("/").filter(Boolean));
+  if (p !== r && !p.startsWith(r + path.sep)) throw new Error("Path is outside the notes folder.");
   return p;
 }
 const exists = (p) => fs.access(p).then(() => true, () => false);
@@ -37,29 +40,36 @@ ipcMain.handle("vault:choose", async () => {
 });
 ipcMain.handle("vault:reveal", () => shell.openPath(root));
 
-ipcMain.handle("fs:list", async (_e, dir) => {
-  const ents = await fs.readdir(safe(dir), { withFileTypes: true });
+ipcMain.handle("fs:list", async (_e, r, dir) => {
+  const ents = await fs.readdir(safe(r, dir), { withFileTypes: true });
   return ents.filter((d) => d.isFile() || d.isDirectory()).map((d) => ({ name: d.name, kind: d.isDirectory() ? "directory" : "file" }));
 });
-ipcMain.handle("fs:read", (_e, p) => fs.readFile(safe(p), "utf8"));
+ipcMain.handle("fs:read", (_e, r, p) => fs.readFile(safe(r, p), "utf8"));
 // Atomic write: temp file in the same folder -> fsync -> rename over the target.
-ipcMain.handle("fs:write", async (_e, p, data) => {
-  const file = safe(p);
+ipcMain.handle("fs:write", async (_e, r, p, data) => {
+  const file = safe(r, p);
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   const h = await fs.open(tmp, "w");
   try { await h.writeFile(data, "utf8"); await h.sync(); } finally { await h.close(); }
   await fs.rename(tmp, file);
 });
-ipcMain.handle("fs:exists", (_e, p) => exists(safe(p)));
-ipcMain.handle("fs:mkdir", (_e, p) => fs.mkdir(safe(p), { recursive: true }));
-ipcMain.handle("fs:remove", (_e, p) => {
-  const f = safe(p);
-  if (f === root) throw new Error("Can't delete the notes folder itself.");
+// Durable append (journal): write + fsync so a force-quit right after loses nothing that was acknowledged.
+ipcMain.handle("fs:append", async (_e, r, p, data) => {
+  const file = safe(r, p);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const h = await fs.open(file, "a");
+  try { await h.writeFile(data, "utf8"); await h.sync(); } finally { await h.close(); }
+});
+ipcMain.handle("fs:exists", (_e, r, p) => exists(safe(r, p)));
+ipcMain.handle("fs:mkdir", (_e, r, p) => fs.mkdir(safe(r, p), { recursive: true }));
+ipcMain.handle("fs:remove", (_e, r, p) => {
+  const f = safe(r, p);
+  if (f === r) throw new Error("Can't delete the notes folder itself.");
   return fs.rm(f, { recursive: true, force: true });
 });
-ipcMain.handle("fs:move", async (_e, from, to) => {
-  const a = safe(from), b = safe(to);
+ipcMain.handle("fs:move", async (_e, r, from, to) => {
+  const a = safe(r, from), b = safe(r, to);
   if (b.startsWith(a + path.sep)) throw new Error("Can't move a folder into itself.");
   if (await exists(b)) throw new Error("A file or folder with that name already exists.");
   await fs.mkdir(path.dirname(b), { recursive: true });

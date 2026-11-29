@@ -59,7 +59,7 @@ export default function App() {
   };
 
   // --- desktop (Electron) vs browser fallback ---
-  const mountNative = async (info: { name: string }) => mount(new Vault(new ElectronAdapter()), info.name);
+  const mountNative = async (info: { root: string; name: string }) => mount(new Vault(new ElectronAdapter(info.root)), info.name);
   const pickWeb = async () => {
     const h: FileSystemDirectoryHandle = await (window as any).showDirectoryPicker({ mode: "readwrite" });
     await saveHandle(h); setSaved(h); await mount(new Vault(new FsaAdapter(h)), h.name);
