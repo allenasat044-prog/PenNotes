@@ -36,6 +36,14 @@ export function eraseSplit(s: Stroke, ax: number, ay: number, bx: number, by: nu
   return out;
 }
 
+/** Is (x,y) within r of the stroke's centre line (plus half its width)? */
+export function strokeHit(s: Stroke, x: number, y: number, r: number): boolean {
+  const p = s.points, reach = r + s.width * 0.5;
+  if (p.length === 1) return Math.hypot(p[0][0] - x, p[0][1] - y) <= reach;
+  for (let i = 1; i < p.length; i++) if (distPtSeg(x, y, p[i - 1][0], p[i - 1][1], p[i][0], p[i][1]) <= reach) return true;
+  return false;
+}
+
 export function pointInPoly(x: number, y: number, poly: { x: number; y: number }[]) {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {

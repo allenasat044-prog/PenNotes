@@ -1,23 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
-import type { Stroke, View } from "../vault/types";
+import type { ImageItem, Item, Stroke, TextItem, View } from "../vault/types";
+import type { Op } from "../vault/noteStore";
+import type { MediaStore } from "../vault/media";
 import { applyCamera, clampZoom, clear, fitCamera, paintBase, paintStroke, toWorld, type Camera } from "./render";
 import { StrokeIndex } from "./spatial";
 import { strokeBounds, type Rect } from "./bounds";
-import { eraseSplit, pointInPoly, transformStroke } from "./edit";
+import { eraseSplit, pointInPoly, strokeHit, transformStroke } from "./edit";
+import { hitItem, itemBounds, paintItem, transformItem, type ItemLayer } from "./items";
 import { recognize } from "./shapes";
 import Toolbar, { loadSettings, saveSettings, type Settings, type ToolName } from "./Toolbar";
-import { registerEditor } from "../flushRegistry";
+import { registerEditor, registerPreFlush } from "../flushRegistry";
 
 const PALM_MS = 600, HOLD_MS = 600, MAX_HIST = 300, ACCENT = "#2554d6";
 const r2 = (n: number) => Math.round(n * 100) / 100;
 type Pt = { x: number; y: number };
-type Op = { removed: Stroke[]; added: Stroke[] }; // every edit is "remove these, add those" -> trivially undoable
+interface Edit { id: string; x: number; y: number; w: number; size: number; color: string; text: string; orig: TextItem | null }
 type Drag = { id: number; kind: "move" | "scale"; start: Pt; ax: number; ay: number; hx: number; hy: number; dx: number; dy: number; k: number };
 
 /** Input model: pen & mouse use the active tool. Fingers pan (1) / pinch-zoom (2), ignored while a pen is near.
  *  Space+drag or middle mouse pans. Wheel pans; Ctrl/Cmd+wheel zooms. Pen eraser end = eraser. */
-export default function InkCanvas({ initial, view, onOp, onView }: { initial: Stroke[]; view?: View; onOp: (op: Op) => void; onView: (v: View) => void }) {
+export default function InkCanvas({ initial, initialItems, media, view, onOp, onView, onError }: { initial: Stroke[]; initialItems: Item[]; media: MediaStore; view?: View; onOp: (op: Op) => void; onView: (v: View) => void; onError: (m: string) => void }) {
   const wrap = useRef<HTMLDivElement>(null);
   const baseEl = useRef<HTMLCanvasElement>(null);
   const liveEl = useRef<HTMLCanvasElement>(null);
@@ -25,6 +28,15 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
   const onViewRef = useRef(onView); onViewRef.current = onView;
   const index = useRef<StrokeIndex>(null!);
   if (!index.current) { index.current = new StrokeIndex(); for (const st of initial) index.current.add(st); }
+  const items = useRef<Map<string, Item>>(null!);
+  if (!items.current) items.current = new Map(initialItems.map((i) => [i.id, i]));
+  const hiddenItems = useRef<Set<Item> | null>(null);
+  const imgs = useRef(new Map<string, ImageBitmap | null>());
+  const [editing, setEditing] = useState<Edit | null>(null);
+  const editRef = useRef<Edit | null>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const fileEl = useRef<HTMLInputElement>(null);
+  const [, setTick] = useState(0);
   const cam = useRef<Camera>(view ?? { x: 0, y: 0, zoom: 1 });
   const needFit = useRef(!view && initial.length > 0);
   const viewTimer = useRef<number>();
@@ -44,7 +56,7 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
   const lasso = useRef<{ id: number; pts: Pt[] } | null>(null);
   const drag = useRef<Drag | null>(null);
   const hidden = useRef<Set<Stroke> | null>(null);
-  const selRef = useRef<{ strokes: Stroke[]; box: Rect } | null>(null);
+  const selRef = useRef<{ strokes: Stroke[]; items: Item[]; box: Rect } | null>(null);
   const [selCount, setSelCount] = useState(0);
   const hover = useRef<Pt | null>(null);
   const hold = useRef<{ ax: number; ay: number; timer: number } | null>(null);
@@ -56,16 +68,23 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
   // history
   const hist = useRef<{ u: Op[]; r: Op[] }>({ u: [], r: [] });
   const [, setVer] = useState(0);
-  const api = useRef<{ undo(): void; redo(): void; del(): void; tool(t: ToolName): void }>(null!);
+  const api = useRef<{ undo(): void; redo(): void; del(): void; tool(t: ToolName): void; image(b: Blob, at?: Pt): void; text(t: string): void; finish(): void }>(null!);
 
   const baseCtx = () => baseEl.current!.getContext("2d")!;
   const liveCtx = () => liveEl.current!.getContext("2d", { desynchronized: true })!;
 
   // ---------- painting ----------
+  const getImage = (src: string): ImageBitmap | null => {
+    if (imgs.current.has(src)) return imgs.current.get(src) ?? null;
+    imgs.current.set(src, null);
+    media.get(src).then((b) => { imgs.current.set(src, b); scheduleBase(); });
+    return null;
+  };
+  const layer = (): ItemLayer => ({ items: items.current.values(), hidden: hiddenItems.current, image: getImage });
   const doPaint = () => {
     if (!baseEl.current) return;
     const t0 = performance.now();
-    const st = paintBase(baseCtx(), index.current, cam.current, size.current.dpr, hidden.current);
+    const st = paintBase(baseCtx(), index.current, cam.current, size.current.dpr, hidden.current, layer());
     if (perf.current) {
       const ms = performance.now() - t0;
       const arr = ((window as unknown as { __penPerf?: number[] }).__penPerf ??= []);
@@ -98,6 +117,7 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
       const d = drag.current;
       if (d) { // live preview of move/scale without touching stroke data
         ctx.save(); ctx.translate(d.ax + d.dx, d.ay + d.dy); ctx.scale(d.k, d.k); ctx.translate(-d.ax, -d.ay);
+        for (const it of sel.items) paintItem(ctx, it, getImage);
         for (const s of sel.strokes) paintStroke(ctx, s);
         ctx.restore();
       }
@@ -119,57 +139,98 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
   };
 
   // ---------- camera ----------
-  const setCam = (x: number, y: number, zoom: number) => {
+  const setCam = (x: number, y: number, zoom: number, persist = true) => {
     cam.current = { x, y, zoom };
     setZoomPct(Math.round(zoom * 100));
+    if (editRef.current) setTick((t) => t + 1); // keep the text editor glued to the canvas while panning/zooming
     scheduleBase(); scheduleLive();
     window.clearTimeout(viewTimer.current);
+    if (!persist) return; // the automatic fit when a note opens must not write to disk
     viewTimer.current = window.setTimeout(() => onViewRef.current({ x: cam.current.x, y: cam.current.y, zoom: cam.current.zoom }), 400);
   };
   const zoomAt = (sx: number, sy: number, target: number) => {
     const w = toWorld(cam.current, sx, sy), z = clampZoom(target);
     setCam(w.x - sx / z, w.y - sy / z, z);
   };
-  const fit = () => {
+  const fit = (persist = true) => {
     const b = index.current.bounds();
-    if (!b) return setCam(0, 0, 1);
+    if (!b) return setCam(0, 0, 1, persist);
     const c = fitCamera(b, size.current.w, size.current.h);
-    setCam(c.x, c.y, c.zoom);
+    setCam(c.x, c.y, c.zoom, persist);
   };
 
   // ---------- selection + history ----------
-  const setSelection = (list: Stroke[] | null) => {
-    if (!list || !list.length) { selRef.current = null; setSelCount(0); scheduleLive(); return; }
-    const box = { ...strokeBounds(list[0]) };
-    for (const s of list) { const b = strokeBounds(s); box.minX = Math.min(box.minX, b.minX); box.minY = Math.min(box.minY, b.minY); box.maxX = Math.max(box.maxX, b.maxX); box.maxY = Math.max(box.maxY, b.maxY); }
-    selRef.current = { strokes: list, box };
-    setSelCount(list.length);
+  const setSelection = (list: Stroke[] | null, its: Item[] = []) => {
+    list = list ?? [];
+    if (!list.length && !its.length) { selRef.current = null; setSelCount(0); scheduleLive(); return; }
+    const rects = [...list.map((s) => strokeBounds(s)), ...its.map((i) => itemBounds(i))];
+    const box = { ...rects[0] };
+    for (const b of rects) { box.minX = Math.min(box.minX, b.minX); box.minY = Math.min(box.minY, b.minY); box.maxX = Math.max(box.maxX, b.maxX); box.maxY = Math.max(box.maxY, b.maxY); }
+    selRef.current = { strokes: list, items: its, box };
+    setSelCount(list.length + its.length);
     scheduleLive();
   };
-  const idxApply = (rem: Stroke[], add: Stroke[]) => { rem.forEach((s) => index.current.remove(s)); add.forEach((s) => index.current.add(s)); };
+  const idxApply = (rem: Stroke[], add: Stroke[], remI: Item[] = [], addI: Item[] = []) => {
+    rem.forEach((s) => index.current.remove(s)); add.forEach((s) => index.current.add(s));
+    remI.forEach((i) => items.current.delete(i.id)); addI.forEach((i) => items.current.set(i.id, i)); // remove first: a replaced item keeps its id
+  };
   const changed = () => {
     const sel = selRef.current;
-    if (sel && sel.strokes.some((s) => !index.current.has(s))) setSelection(null);
+    if (sel && (sel.strokes.some((s) => !index.current.has(s)) || sel.items.some((i) => items.current.get(i.id) !== i))) setSelection(null);
     doPaint(); scheduleLive();
     setVer((v) => v + 1);
   };
   const commit = (op: Op, indexDone = false) => {
-    if (!op.removed.length && !op.added.length) return;
-    if (!indexDone) idxApply(op.removed, op.added);
+    if (!op.removed.length && !op.added.length && !op.removedItems?.length && !op.addedItems?.length) return;
+    if (!indexDone) idxApply(op.removed, op.added, op.removedItems, op.addedItems);
     hist.current.u.push(op);
     if (hist.current.u.length > MAX_HIST) hist.current.u.shift();
     hist.current.r = [];
     onOpRef.current(op); // -> NoteSession journal
     changed();
   };
-  const undo = () => { const op = hist.current.u.pop(); if (!op) return; idxApply(op.added, op.removed); hist.current.r.push(op); onOpRef.current({ removed: op.added, added: op.removed }); changed(); };
-  const redo = () => { const op = hist.current.r.pop(); if (!op) return; idxApply(op.removed, op.added); hist.current.u.push(op); onOpRef.current(op); changed(); };
-  const deleteSel = () => { const sel = selRef.current; if (sel) commit({ removed: sel.strokes, added: [] }); };
+  const undo = () => { const op = hist.current.u.pop(); if (!op) return; idxApply(op.added, op.removed, op.addedItems, op.removedItems); hist.current.r.push(op); onOpRef.current({ removed: op.added, added: op.removed, removedItems: op.addedItems, addedItems: op.removedItems }); changed(); };
+  const redo = () => { const op = hist.current.r.pop(); if (!op) return; idxApply(op.removed, op.added, op.removedItems, op.addedItems); hist.current.u.push(op); onOpRef.current(op); changed(); };
+  const deleteSel = () => { const sel = selRef.current; if (sel) commit({ removed: sel.strokes, added: [], removedItems: sel.items, addedItems: [] }); };
+  // ---------- text editing ----------
+  const startEdit = (e: Edit) => {
+    editRef.current = e;
+    hiddenItems.current = e.orig ? new Set([e.orig]) : null;
+    setSelection(null); setEditing(e); scheduleBase();
+  };
+  const finishEdit = () => {
+    const e = editRef.current;
+    if (!e) return;
+    editRef.current = null; hiddenItems.current = null; setEditing(null);
+    const text = e.text.replace(/\s+$/, "");
+    if (!e.orig) { if (text) commit({ removed: [], added: [], addedItems: [{ id: e.id, k: "text", x: e.x, y: e.y, w: e.w, text, size: e.size, color: e.color }] }); }
+    else if (!text) commit({ removed: [], added: [], removedItems: [e.orig] });
+    else if (text !== e.orig.text) commit({ removed: [], added: [], removedItems: [e.orig], addedItems: [{ ...e.orig, text }] });
+    scheduleBase();
+  };
+  const newText = (at: Pt, text = ""): TextItem => ({ id: crypto.randomUUID(), k: "text", x: r2(at.x), y: r2(at.y), w: 300, text, size: S.current.textSize, color: S.current.textColor });
+  const insertText = (text: string) => {
+    const c = cam.current, it = newText(toWorld(c, size.current.w / 2 - 150 * c.zoom, size.current.h / 2 - 20 * c.zoom), text.trim());
+    commit({ removed: [], added: [], addedItems: [it] });
+    patch({ tool: "lasso" }); setSelection([], [it]);
+  };
+  const insertImage = async (blob: Blob, at?: Pt) => {
+    try {
+      const m = await media.save(blob), c = cam.current;
+      const center = at ?? toWorld(c, size.current.w / 2, size.current.h / 2);
+      const w = Math.min(m.w, (size.current.w / c.zoom) * 0.6), h = (w * m.h) / m.w;
+      const it: ImageItem = { id: crypto.randomUUID(), k: "image", x: r2(center.x - w / 2), y: r2(center.y - h / 2), w: r2(w), h: r2(h), src: m.src };
+      imgs.current.delete(m.src); // drop any stale "missing" entry; getImage() will pick up the decoded bitmap
+      commit({ removed: [], added: [], addedItems: [it] });
+      patch({ tool: "lasso" }); setSelection([], [it]);
+    } catch (e) { onError(e instanceof Error ? e.message : String(e)); }
+  };
   const patch = (p: Partial<Settings>) => {
+    if (editRef.current) finishEdit();
     setSettings((s) => { const n = { ...s, ...p }; saveSettings(n); return n; });
     if (p.tool && p.tool !== "lasso") setSelection(null);
   };
-  api.current = { undo, redo, del: deleteSel, tool: (t) => patch({ tool: t }) };
+  api.current = { undo, redo, del: deleteSel, tool: (t) => patch({ tool: t }), image: insertImage, text: insertText, finish: finishEdit };
 
   // ---------- setup ----------
   useEffect(() => {
@@ -178,7 +239,7 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
       const r = el.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
       size.current = { w: r.width, h: r.height, dpr };
       for (const c of [baseEl.current!, liveEl.current!]) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
-      if (needFit.current && r.width > 0) { needFit.current = false; fit(); } else { scheduleBase(); scheduleLive(); }
+      if (needFit.current && r.width > 0) { needFit.current = false; fit(false); } else { scheduleBase(); scheduleLive(); }
     });
     ro.observe(el);
     const cv = liveEl.current!;
@@ -198,18 +259,31 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
       if (mod && e.code === "KeyZ") { if (!window.pen) { e.preventDefault(); (e.shiftKey ? api.current.redo : api.current.undo)(); } return; } // desktop app: handled by the menu
       if (e.code === "Space") { space.current = true; e.preventDefault(); return; }
       if (mod || e.altKey) return;
-      const t: Record<string, ToolName> = { KeyP: "pen", KeyH: "highlighter", KeyE: "eraser", KeyL: "lasso" };
+      const t: Record<string, ToolName> = { KeyP: "pen", KeyH: "highlighter", KeyE: "eraser", KeyL: "lasso", KeyT: "text" };
       if (t[e.code]) api.current.tool(t[e.code]);
       else if (e.code === "Delete" || e.code === "Backspace") api.current.del();
       else if (e.code === "Escape") setSelection(null);
     };
     const up = (e: KeyboardEvent) => { if (e.code === "Space") space.current = false; };
     window.addEventListener("keydown", dn); window.addEventListener("keyup", up);
-    const unreg = registerEditor({ undo: () => api.current.undo(), redo: () => api.current.redo() });
+    const onPaste = (e: ClipboardEvent) => {
+      if (typing(e.target) || !e.clipboardData) return;
+      const files = [...e.clipboardData.items].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f): f is File => !!f);
+      if (files.length) { e.preventDefault(); files.forEach((f, n) => api.current.image(f, n ? undefined : undefined)); return; }
+      const text = e.clipboardData.getData("text/plain");
+      if (text.trim()) { e.preventDefault(); api.current.text(text); }
+    };
+    window.addEventListener("paste", onPaste);
+    const stop = (e: DragEvent) => e.preventDefault(); // never let a dropped file navigate the window
+    window.addEventListener("dragover", stop); window.addEventListener("drop", stop);
+    const unreg1 = registerEditor({ undo: () => api.current.undo(), redo: () => api.current.redo() });
+    const unreg2 = registerPreFlush(() => api.current.finish());
+    const unreg = () => { unreg1(); unreg2(); };
     const rafs = raf.current;
     return () => {
       ro.disconnect(); cv.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", dn); window.removeEventListener("keyup", up); unreg();
+      window.removeEventListener("paste", onPaste); window.removeEventListener("dragover", stop); window.removeEventListener("drop", stop);
       cancelAnimationFrame(rafs.base); cancelAnimationFrame(rafs.live);
       window.clearTimeout(viewTimer.current); window.clearTimeout(hold.current?.timer);
     };
@@ -281,6 +355,13 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
     const tool: ToolName = eraserEnd ? "eraser" : S.current.tool;
     const sp = local(e), w = toWorld(cam.current, sp.x, sp.y);
     e.currentTarget.setPointerCapture(e.pointerId);
+    if (editRef.current) finishEdit(); // clicking the canvas commits the text being typed
+    if (tool === "text") {
+      const hit = hitItem(items.current.values(), w.x, w.y, "text") as TextItem | null;
+      startEdit(hit ? { id: hit.id, x: hit.x, y: hit.y, w: hit.w, size: hit.size, color: hit.color, text: hit.text, orig: hit }
+        : { id: crypto.randomUUID(), x: r2(w.x), y: r2(w.y), w: 300, size: S.current.textSize, color: S.current.textColor, text: "", orig: null });
+      return;
+    }
 
     if (tool === "eraser") {
       erase.current = { id: e.pointerId, last: w, r: S.current.eraserSize / cam.current.zoom, mode: S.current.eraserMode, removed: [], added: new Set() };
@@ -296,7 +377,7 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
         const inside = sp.x >= sc(corners[0]).x && sp.x <= sc(corners[2]).x && sp.y >= sc(corners[0]).y && sp.y <= sc(corners[2]).y;
         if (hi >= 0) { const h = corners[hi], a = corners[(hi + 2) % 4]; drag.current = { id: e.pointerId, kind: "scale", start: w, ax: a.x, ay: a.y, hx: h.x, hy: h.y, dx: 0, dy: 0, k: 1 }; }
         else if (inside) drag.current = { id: e.pointerId, kind: "move", start: w, ax: 0, ay: 0, hx: 0, hy: 0, dx: 0, dy: 0, k: 1 };
-        if (drag.current) { hidden.current = new Set(sel.strokes); scheduleBase(); scheduleLive(); return; }
+        if (drag.current) { hidden.current = new Set(sel.strokes); hiddenItems.current = new Set(sel.items); scheduleBase(); scheduleLive(); return; }
         setSelection(null);
       }
       lasso.current = { id: e.pointerId, pts: [w] };
@@ -374,22 +455,30 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
     }
     if (lasso.current?.id === id) {
       const poly = lasso.current.pts; lasso.current = null;
-      if (poly.length > 2) {
-        const r = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-        for (const p of poly) { r.minX = Math.min(r.minX, p.x); r.maxX = Math.max(r.maxX, p.x); r.minY = Math.min(r.minY, p.y); r.maxY = Math.max(r.maxY, p.y); }
+      const r = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+      for (const p of poly) { r.minX = Math.min(r.minX, p.x); r.maxX = Math.max(r.maxX, p.x); r.minY = Math.min(r.minY, p.y); r.maxY = Math.max(r.maxY, p.y); }
+      const z = cam.current.zoom;
+      if ((r.maxX - r.minX) * z < 6 && (r.maxY - r.minY) * z < 6) { // a tap: pick the ink under the pointer, else the item
+        const p = poly[0], tol = 8 / z;
+        const st = index.current.query({ minX: p.x - tol, minY: p.y - tol, maxX: p.x + tol, maxY: p.y + tol }).reverse().find((s) => strokeHit(s, p.x, p.y, tol));
+        const it = st ? null : hitItem(items.current.values(), p.x, p.y);
+        setSelection(st ? [st] : [], it ? [it] : []);
+      } else if (poly.length > 2) {
         const picked = index.current.query(r).filter((s) => { let n = 0; for (const p of s.points) if (pointInPoly(p[0], p[1], poly)) n++; return n >= s.points.length / 2; });
-        setSelection(picked);
+        const pickedItems = [...items.current.values()].filter((i) => { const b = itemBounds(i); return pointInPoly((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, poly); });
+        setSelection(picked, pickedItems);
       }
       scheduleLive();
       return;
     }
     if (drag.current?.id === id) {
       const d = drag.current, sel = selRef.current!;
-      drag.current = null; hidden.current = null;
+      drag.current = null; hidden.current = null; hiddenItems.current = null;
       if (d.dx || d.dy || d.k !== 1) {
         const next = sel.strokes.map((s) => transformStroke(s, d.ax, d.ay, d.k, d.dx, d.dy));
-        commit({ removed: sel.strokes, added: next });
-        setSelection(next);
+        const nextI = sel.items.map((i) => transformItem(i, d.ax, d.ay, d.k, d.dx, d.dy));
+        commit({ removed: sel.strokes, added: next, removedItems: sel.items, addedItems: nextI });
+        setSelection(next, nextI);
       } else { doPaint(); scheduleLive(); }
       return;
     }
@@ -398,19 +487,44 @@ export default function InkCanvas({ initial, view, onOp, onView }: { initial: St
     if (touches.current.size < 2) pinch.current = null;
   };
 
+  useEffect(() => { const t = taRef.current; if (t) { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; } }, [editing?.text, editing?.id, zoomPct]);
+  useEffect(() => {
+    if (!editing) return;
+    const id = setTimeout(() => { const t = taRef.current; if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }, 0); // after the browser's own mousedown focus handling
+    return () => clearTimeout(id);
+  }, [editing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const step = (f: number) => zoomAt(size.current.w / 2, size.current.h / 2, cam.current.zoom * f);
+  const c0 = cam.current;
   return (
     <div className="ink-root">
-      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} />
-      <div className="ink-wrap" ref={wrap}>
+      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} />
+      <input ref={fileEl} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
+        onChange={(e) => { [...(e.target.files ?? [])].forEach((f) => insertImage(f)); e.target.value = ""; }} />
+      <div className="ink-wrap" ref={wrap}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          const l = local(e), w = toWorld(cam.current, l.x, l.y);
+          [...e.dataTransfer.files].forEach((f, n) => insertImage(f, { x: w.x + n * 24, y: w.y + n * 24 }));
+        }}>
         <canvas ref={baseEl} />
         <canvas ref={liveEl} className="live" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+          onMouseDown={(e) => { if (S.current.tool === "text") e.preventDefault(); }} // keep focus on the text box we are about to open
+          onDoubleClick={(e) => { const w = worldOf(e), hit = hitItem(items.current.values(), w.x, w.y, "text") as TextItem | null; if (hit) startEdit({ id: hit.id, x: hit.x, y: hit.y, w: hit.w, size: hit.size, color: hit.color, text: hit.text, orig: hit }); }}
           onPointerLeave={() => { hover.current = null; scheduleLive(); }} onContextMenu={(e) => e.preventDefault()} />
+        {editing && (
+          <textarea ref={taRef} className="ink-text" rows={1} spellCheck={false} value={editing.text} aria-label="Text box"
+            style={{ left: (editing.x - c0.x) * c0.zoom, top: (editing.y - c0.y) * c0.zoom, width: editing.w * c0.zoom, fontSize: editing.size * c0.zoom, color: editing.color }}
+            onChange={(e) => { editRef.current = { ...editRef.current!, text: e.target.value }; setEditing(editRef.current); }}
+            onBlur={finishEdit}
+            onKeyDown={(e) => { if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key === "Enter")) { e.preventDefault(); finishEdit(); } }} />
+        )}
         <div className="ink-hud">
           <button aria-label="Zoom out" onClick={() => step(1 / 1.25)}>−</button>
           <span>{zoomPct}%</span>
           <button aria-label="Zoom in" onClick={() => step(1.25)}>+</button>
-          <button onClick={fit}>Fit all</button>
+          <button onClick={() => fit()}>Fit all</button>
           <button onClick={() => setCam(0, 0, 1)}>Origin</button>
           {showPerf && <span ref={statEl} className="perf" />}
         </div>

@@ -14,9 +14,13 @@ export interface View { x: number; y: number; zoom: number }
 export interface Page { id: string; strokes: Stroke[] }
 /** Compact on-disk stroke (v2). `p` = base64 of zig-zag varint deltas of x*100, y*100, pressure*1000, t per point. */
 export interface StrokeRec { id: string; t: "p" | "h"; c: string; w: number; t0: number; s?: 1; n: number; b: [number, number, number, number]; p: string }
+/** Non-ink objects on the canvas. World units, like strokes. Immutable: an edit replaces the item (same id). */
+export interface TextItem { id: string; k: "text"; x: number; y: number; w: number; text: string; size: number; color: string }
+export interface ImageItem { id: string; k: "image"; x: number; y: number; w: number; h: number; src: string } // src = vault-relative "attachments/<hash>.<ext>"
+export type Item = TextItem | ImageItem;
 /** Snapshot file `<Title>.note.json` (v2). Journal lines in `<Title>.note.journal` with q > seq are replayed on open. */
-export interface NoteFileV2 { version: 2; id: string; createdAt: number; updatedAt: number; seq: number; view?: View; pages: { id: string; strokes: StrokeRec[] }[] }
-export interface JournalLine { q: number; a?: StrokeRec[]; r?: string[]; v?: View }
+export interface NoteFileV2 { version: 2; id: string; createdAt: number; updatedAt: number; seq: number; view?: View; pages: { id: string; strokes: StrokeRec[]; items?: Item[] }[] }
+export interface JournalLine { q: number; a?: StrokeRec[]; r?: string[]; ia?: Item[]; ir?: string[]; v?: View }
 /** Legacy v1 file (Stages 1-4): full stroke objects. Still readable; rewritten as v2 on first save. */
 export interface NoteDoc {
   version: 1;

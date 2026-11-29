@@ -1,9 +1,9 @@
-export type ToolName = "pen" | "highlighter" | "eraser" | "lasso";
+export type ToolName = "pen" | "highlighter" | "eraser" | "lasso" | "text";
 export interface Settings {
   tool: ToolName; penColor: string; penWidth: number; hlColor: string; hlWidth: number;
-  eraserMode: "stroke" | "pixel"; eraserSize: number; snap: boolean;
+  eraserMode: "stroke" | "pixel"; eraserSize: number; snap: boolean; textSize: number; textColor: string;
 }
-export const DEFAULTS: Settings = { tool: "pen", penColor: "#17202b", penWidth: 4, hlColor: "#ffd43b", hlWidth: 22, eraserMode: "pixel", eraserSize: 14, snap: true };
+export const DEFAULTS: Settings = { tool: "pen", penColor: "#17202b", penWidth: 4, hlColor: "#ffd43b", hlWidth: 22, eraserMode: "pixel", eraserSize: 14, snap: true, textSize: 22, textColor: "#17202b" };
 export const loadSettings = (): Settings => {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem("pen.settings") || "{}"), tool: "pen" }; } catch { return DEFAULTS; }
 };
@@ -11,15 +11,15 @@ export const saveSettings = (s: Settings) => { try { localStorage.setItem("pen.s
 
 const PEN_COLORS = ["#17202b", "#2554d6", "#d92d20", "#1f9d55", "#f08c00", "#8a3ffc"];
 const HL_COLORS = ["#ffd43b", "#69db7c", "#ff8787", "#74c0fc", "#da77f2"];
-const PEN_W = [2, 4, 8], HL_W = [14, 22, 34], ER_SIZES = [8, 14, 28];
+const PEN_W = [2, 4, 8], HL_W = [14, 22, 34], ER_SIZES = [8, 14, 28], TEXT_SIZES = [16, 22, 32, 48];
 const TOOLS: { id: ToolName; label: string; key: string }[] = [
   { id: "pen", label: "Pen", key: "P" }, { id: "highlighter", label: "Highlighter", key: "H" },
-  { id: "eraser", label: "Eraser", key: "E" }, { id: "lasso", label: "Select", key: "L" },
+  { id: "eraser", label: "Eraser", key: "E" }, { id: "lasso", label: "Select", key: "L" }, { id: "text", label: "Text", key: "T" },
 ];
 
-interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void }
+interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void }
 
-export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del }: Props) {
+export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage }: Props) {
   const hl = s.tool === "highlighter", drawing = s.tool === "pen" || hl;
   const colors = hl ? HL_COLORS : PEN_COLORS, color = hl ? s.hlColor : s.penColor;
   const widths = hl ? HL_W : PEN_W, width = hl ? s.hlWidth : s.penWidth;
@@ -62,8 +62,23 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
           </div>
         </>
       )}
+      {s.tool === "text" && (
+        <>
+          <div className="seg">
+            {PEN_COLORS.map((c) => (
+              <button key={c} className="sw" style={{ background: c }} aria-label={`Text color ${c}`} aria-pressed={s.textColor === c} onClick={() => patch({ textColor: c })} />
+            ))}
+          </div>
+          <div className="seg">
+            {TEXT_SIZES.map((z) => (
+              <button key={z} aria-label={`Text size ${z}`} aria-pressed={s.textSize === z} onClick={() => patch({ textSize: z })}>{z}</button>
+            ))}
+          </div>
+        </>
+      )}
       {s.tool === "lasso" && <button disabled={!selCount} onClick={del}>Delete{selCount ? ` (${selCount})` : ""}</button>}
       <span className="grow" />
+      <button onClick={onImage} title="Insert an image (or paste / drag one in)">Image…</button>
       <button disabled={!canUndo} onClick={undo} title="Undo (Ctrl/Cmd+Z)">Undo</button>
       <button disabled={!canRedo} onClick={redo} title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
     </div>

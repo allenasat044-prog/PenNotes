@@ -61,6 +61,15 @@ ipcMain.handle("fs:append", async (_e, r, p, data) => {
   const h = await fs.open(file, "a");
   try { await h.writeFile(data, "utf8"); await h.sync(); } finally { await h.close(); }
 });
+ipcMain.handle("fs:readBytes", (_e, r, p) => fs.readFile(safe(r, p))); // Buffer arrives in the renderer as Uint8Array
+ipcMain.handle("fs:writeBytes", async (_e, r, p, data) => {
+  const file = safe(r, p);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  const h = await fs.open(tmp, "w");
+  try { await h.writeFile(Buffer.from(data)); await h.sync(); } finally { await h.close(); }
+  await fs.rename(tmp, file);
+});
 ipcMain.handle("fs:exists", (_e, r, p) => exists(safe(r, p)));
 ipcMain.handle("fs:mkdir", (_e, r, p) => fs.mkdir(safe(r, p), { recursive: true }));
 ipcMain.handle("fs:remove", (_e, r, p) => {
@@ -83,7 +92,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: "deny" }; });
-  win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("file:") && !url.startsWith(process.env.VITE_DEV_URL || "file:")) e.preventDefault(); });
+  win.webContents.on("will-navigate", (e) => e.preventDefault()); // the app never navigates; also stops a dropped file from replacing the UI
 
   // Data safety: before closing, ask the renderer to flush any pending autosave (max 2 s).
   let closing = false;

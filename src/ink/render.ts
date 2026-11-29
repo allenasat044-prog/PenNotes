@@ -2,6 +2,7 @@ import { getStroke } from "perfect-freehand";
 import type { Stroke } from "../vault/types";
 import { strokeBounds, type Rect } from "./bounds";
 import type { StrokeIndex } from "./spatial";
+import { paintItems, type ItemLayer } from "./items";
 
 /** x,y = WORLD point at the viewport's top-left. screen = (world - cam) * zoom */
 export interface Camera { x: number; y: number; zoom: number }
@@ -75,7 +76,7 @@ const GRID = 32, LOD_ZOOM = 0.35, MIN_PX = 0.7;
 export interface PaintStats { drawn: number; total: number; candidates: number }
 
 /** Full redraw of what is visible: dot grid + strokes found through the spatial index. */
-export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: Camera, dpr: number, hidden?: Set<Stroke> | null): PaintStats {
+export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: Camera, dpr: number, hidden?: Set<Stroke> | null, layer?: ItemLayer): PaintStats {
   clear(ctx);
   applyCamera(ctx, c, dpr);
   const vw = ctx.canvas.width / dpr / c.zoom, vh = ctx.canvas.height / dpr / c.zoom;
@@ -85,6 +86,7 @@ export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: 
     for (let x = Math.floor(c.x / GRID) * GRID; x < c.x + vw; x += GRID)
       for (let y = Math.floor(c.y / GRID) * GRID; y < c.y + vh; y += GRID) ctx.fillRect(x - r / 2, y - r / 2, r, r);
   }
+  if (layer) paintItems(ctx, layer, { minX: c.x, minY: c.y, maxX: c.x + vw, maxY: c.y + vh }); // images/text sit under ink
   const visible = index.query({ minX: c.x, minY: c.y, maxX: c.x + vw, maxY: c.y + vh });
   const lod = c.zoom < LOD_ZOOM;
   if (lod) { ctx.lineCap = "round"; ctx.lineJoin = "round"; }

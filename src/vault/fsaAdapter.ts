@@ -35,6 +35,16 @@ export class FsaAdapter implements VaultAdapter {
     await w.write(data);
     await w.close();
   }
+  async readBytes(path: string) {
+    const [d, n] = split(path);
+    return new Uint8Array(await (await (await (await this.dir(d)).getFileHandle(n)).getFile()).arrayBuffer());
+  }
+  async writeBytes(path: string, data: Uint8Array) {
+    const [d, n] = split(path);
+    const w = await (await (await this.dir(d, true)).getFileHandle(n, { create: true })).createWritable();
+    await w.write(data as unknown as BufferSource);
+    await w.close();
+  }
   async append(path: string, data: string) { // browser fallback; O(file) but journals are small (compacted at ~2 MB)
     const [d, n] = split(path);
     const fh = await (await this.dir(d, true)).getFileHandle(n, { create: true });

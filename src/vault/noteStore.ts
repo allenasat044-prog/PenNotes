@@ -1,13 +1,14 @@
 import type { VaultAdapter } from "./adapter";
-import type { JournalLine, NoteDoc, NoteFileV2, Stroke, StrokeRec, View } from "./types";
+import type { Item, JournalLine, NoteDoc, NoteFileV2, Stroke, StrokeRec, View } from "./types";
 import { encodeStroke, lazyStroke } from "./codec";
 import { journalPath } from "./paths";
 
 export type SaveStatus = "saved" | "saving" | "unsaved";
 export interface SessionHooks { onStatus?(s: SaveStatus): void; onError?(msg: string): void }
 export interface SessionOpts { flushMs?: number; compactLines?: number; compactBytes?: number }
-export interface OpenInfo { strokes: Stroke[]; view?: View }
-export type Op = { removed: Stroke[]; added: Stroke[] };
+export interface OpenInfo { strokes: Stroke[]; items: Item[]; view?: View }
+/** One undoable edit. Strokes and items are immutable: an edit removes old objects and adds new ones (an item may keep its id). */
+export type Op = { removed: Stroke[]; added: Stroke[]; removedItems?: Item[]; addedItems?: Item[] };
 
 const closing = new Map<string, Promise<void>>();
 const uid = () => crypto.randomUUID();
@@ -20,6 +21,7 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
  *  Every step is crash-safe: snapshot is replaced atomically and carries `seq`, so replay skips anything it already contains. */
 export class NoteSession {
   private strokes = new Map<string, Stroke>(); // insertion order = paint order
+  private items = new Map<string, Item>();
   private meta: { id: string; createdAt: number; pageId: string } = { id: uid(), createdAt: Date.now(), pageId: uid() };
   private seq = 0;
   private snapSeq = 0;
@@ -53,6 +55,7 @@ export class NoteSession {
       this.meta = { id: raw.id, createdAt: raw.createdAt, pageId: pg?.id ?? uid() };
       this.snapSeq = this.seq = raw.seq ?? 0;
       for (const rec of pg?.strokes ?? []) { const s = lazyStroke(rec); this.strokes.set(s.id, s); }
+      for (const it of pg?.items ?? []) this.items.set(it.id, it);
     } else if (raw.version === 1) {
       const pg = raw.pages?.[0];
       this.meta = { id: raw.id, createdAt: raw.createdAt, pageId: pg?.id ?? uid() };
@@ -74,23 +77,30 @@ export class NoteSession {
       if (replayed || torn) await this.compactNow(); // fold recovered edits into a clean snapshot, then drop the journal
       else await this.fs.remove(this.jpath).catch(() => {});
     }
-    return { strokes: [...this.strokes.values()], view: this.view };
+    return { strokes: [...this.strokes.values()], items: [...this.items.values()], view: this.view };
   }
 
   private apply(j: JournalLine) {
     for (const id of j.r ?? []) this.strokes.delete(id);
     for (const rec of j.a ?? []) { const s = lazyStroke(rec); this.strokes.set(s.id, s); }
+    for (const id of j.ir ?? []) this.items.delete(id);
+    for (const it of j.ia ?? []) this.items.set(it.id, it);
     if (j.v) this.view = j.v;
   }
 
   /** Record one edit (the canvas calls this after every draw/erase/move/undo/redo). */
   record(op: Op) {
-    if (this.closed || (!op.removed.length && !op.added.length)) return;
+    const ri = op.removedItems ?? [], ai = op.addedItems ?? [];
+    if (this.closed || (!op.removed.length && !op.added.length && !ri.length && !ai.length)) return;
     const line: JournalLine = { q: ++this.seq };
+    if (ri.length) line.ir = ri.map((i) => i.id);
+    if (ai.length) line.ia = ai;
     if (op.removed.length) line.r = op.removed.map((s) => s.id);
     if (op.added.length) line.a = op.added.map(encodeStroke);
     for (const s of op.removed) this.strokes.delete(s.id);
     for (const s of op.added) this.strokes.set(s.id, s);
+    for (const i of ri) this.items.delete(i.id); // remove first, then add: a replaced item keeps its id
+    for (const i of ai) this.items.set(i.id, i);
     this.pending.push(line);
     this.hooks.onStatus?.("unsaved");
     this.schedule(this.o.flushMs); // deadline from the FIRST pending edit; later edits never push it back
@@ -138,7 +148,7 @@ export class NoteSession {
   private async compactNow() {
     const strokes: StrokeRec[] = [...this.strokes.values()].map(encodeStroke);
     const seq = this.seq;
-    const file: NoteFileV2 = { version: 2, id: this.meta.id, createdAt: this.meta.createdAt, updatedAt: Date.now(), seq, ...(this.view ? { view: this.view } : {}), pages: [{ id: this.meta.pageId, strokes }] };
+    const file: NoteFileV2 = { version: 2, id: this.meta.id, createdAt: this.meta.createdAt, updatedAt: Date.now(), seq, ...(this.view ? { view: this.view } : {}), pages: [{ id: this.meta.pageId, strokes, ...(this.items.size ? { items: [...this.items.values()] } : {}) }] };
     await this.fs.write(this.path, JSON.stringify(file));
     this.snapSeq = seq;
     await this.fs.remove(this.jpath).catch(() => {}); // if this fails the journal is harmless: replay skips q <= seq
