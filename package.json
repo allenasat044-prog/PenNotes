@@ -54,7 +54,10 @@
       "target": [
         "dmg"
       ],
-      "category": "public.app-category.productivity"
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "PenNotes records audio so you can replay your notes with the lecture."
+      }
     },
     "win": {
       "target": [

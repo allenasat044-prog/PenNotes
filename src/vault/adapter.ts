@@ -8,6 +8,8 @@ export interface VaultAdapter {
   /** Binary files (images in attachments/). writeBytes must be atomic like write. */
   readBytes(path: string): Promise<Uint8Array>;
   writeBytes(path: string, data: Uint8Array): Promise<void>;
+  /** Append raw bytes (audio chunks while recording). */
+  appendBytes(path: string, data: Uint8Array): Promise<void>;
   /** Append to a file (creating it). Used for the journal. */
   append(path: string, data: string): Promise<void>;
   exists(path: string): Promise<boolean>;

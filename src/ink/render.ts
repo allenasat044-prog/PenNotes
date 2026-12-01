@@ -3,6 +3,7 @@ import type { Stroke } from "../vault/types";
 import { strokeBounds, type Rect } from "./bounds";
 import type { StrokeIndex } from "./spatial";
 import { paintItems, type ItemLayer } from "./items";
+import { replayState, type Replay } from "./replay";
 
 /** x,y = WORLD point at the viewport's top-left. screen = (world - cam) * zoom */
 export interface Camera { x: number; y: number; zoom: number }
@@ -79,7 +80,7 @@ const GRID = 32, LOD_ZOOM = 0.35, MIN_PX = 0.7;
 export interface PaintStats { drawn: number; total: number; candidates: number }
 
 /** Full redraw of what is visible: dot grid + strokes found through the spatial index. */
-export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: Camera, dpr: number, hidden?: Set<Stroke> | null, layer?: ItemLayer): PaintStats {
+export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: Camera, dpr: number, hidden?: Set<Stroke> | null, layer?: ItemLayer, replay?: Replay | null): PaintStats {
   clear(ctx);
   applyCamera(ctx, c, dpr);
   const vw = ctx.canvas.width / dpr / c.zoom, vh = ctx.canvas.height / dpr / c.zoom;
@@ -99,14 +100,17 @@ export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: 
       if ((s.tool === "highlighter") !== (pass === 0) || hidden?.has(s)) continue;
       const b = strokeBounds(s);
       if ((b.maxX - b.minX) * c.zoom < MIN_PX && (b.maxY - b.minY) * c.zoom < MIN_PX) continue; // sub-pixel: invisible
+      let draw = s, partial = false;
+      if (replay) { const r = replayState(s, replay); if (r === "hidden") continue; if (r !== "full") { draw = r; partial = true; } }
       drawn++;
       if (lod) {
+        if (partial) continue; // far zoomed-out: a half-written stroke just appears when finished
         ctx.globalAlpha = s.tool === "highlighter" ? HL_ALPHA : 1;
         ctx.strokeStyle = s.color;
         ctx.lineWidth = Math.max(s.width * 0.8, 1 / c.zoom);
         ctx.stroke(lowPath(s));
         ctx.globalAlpha = 1;
-      } else paintStroke(ctx, s);
+      } else paintStroke(ctx, draw, !partial);
     }
   }
   return { drawn, total: index.size, candidates: visible.length };

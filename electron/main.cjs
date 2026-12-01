@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session, systemPreferences } = require("electron");
 const path = require("path");
 const fs = require("fs/promises");
 const fsSync = require("fs");
@@ -60,6 +60,21 @@ ipcMain.handle("fs:append", async (_e, r, p, data) => {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const h = await fs.open(file, "a");
   try { await h.writeFile(data, "utf8"); await h.sync(); } finally { await h.close(); }
+});
+// Audio is appended in ~1 s chunks while recording, so a crash loses at most the last second.
+ipcMain.handle("fs:appendBytes", async (_e, r, p, data) => {
+  const file = safe(r, p);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const h = await fs.open(file, "a");
+  try { await h.writeFile(Buffer.from(data)); await h.sync(); } finally { await h.close(); }
+});
+// Microphone: only our own window may use it; macOS asks the user the first time.
+ipcMain.handle("mic:ensure", async () => {
+  if (process.platform !== "darwin") return true;
+  const st = systemPreferences.getMediaAccessStatus("microphone");
+  if (st === "granted") return true;
+  if (st === "not-determined") return systemPreferences.askForMediaAccess("microphone");
+  return false; // denied/restricted: the renderer shows how to fix it
 });
 ipcMain.handle("fs:readBytes", (_e, r, p) => fs.readFile(safe(r, p))); // Buffer arrives in the renderer as Uint8Array
 ipcMain.handle("fs:writeBytes", async (_e, r, p, data) => {
@@ -152,6 +167,9 @@ function buildMenu() {
 
 app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(async () => {
+  const ses = session.defaultSession;
+  ses.setPermissionRequestHandler((wc, permission, cb) => cb(permission === "media" && !!win && wc === win.webContents));
+  ses.setPermissionCheckHandler((wc, permission) => permission === "media" && !!win && wc === win.webContents);
   loadCfg();
   await ensureRoot();
   buildMenu();

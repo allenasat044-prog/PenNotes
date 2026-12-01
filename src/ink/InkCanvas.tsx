@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
-import type { ImageItem, Item, PdfPageItem, Stroke, TextItem, View } from "../vault/types";
+import type { ImageItem, Item, PdfPageItem, Recording, Stroke, TextItem, View } from "../vault/types";
+import type { AudioService } from "../vault/audio";
+import AudioBar from "./AudioBar";
+import { nearestPointTime, offsetMs, recordingAt, type Replay } from "./replay";
 import type { PdfStore } from "../vault/pdf";
 import { browserDeps, saveFile } from "../export/browserDeps";
 import type { Op } from "../vault/noteStore";
@@ -22,7 +25,7 @@ type Drag = { id: number; kind: "move" | "scale"; start: Pt; ax: number; ay: num
 
 /** Input model: pen & mouse use the active tool. Fingers pan (1) / pinch-zoom (2), ignored while a pen is near.
  *  Space+drag or middle mouse pans. Wheel pans; Ctrl/Cmd+wheel zooms. Pen eraser end = eraser. */
-export default function InkCanvas({ initial, initialItems, media, pdfs, exportName, view, onOp, onView, onError, onNotice }: { initial: Stroke[]; initialItems: Item[]; media: MediaStore; pdfs: PdfStore; exportName: string; view?: View; onOp: (op: Op) => void; onView: (v: View) => void; onError: (m: string) => void; onNotice: (m: string) => void }) {
+export default function InkCanvas({ initial, initialItems, recordings, audio, media, pdfs, exportName, view, onOp, onRec, onView, onError, onNotice }: { initial: Stroke[]; initialItems: Item[]; recordings: Recording[]; audio: AudioService; media: MediaStore; pdfs: PdfStore; exportName: string; view?: View; onOp: (op: Op) => void; onRec: (c: { add?: Recording[]; remove?: string[] }) => void; onView: (v: View) => void; onError: (m: string) => void; onNotice: (m: string) => void }) {
   const wrap = useRef<HTMLDivElement>(null);
   const baseEl = useRef<HTMLCanvasElement>(null);
   const liveEl = useRef<HTMLCanvasElement>(null);
@@ -39,6 +42,9 @@ export default function InkCanvas({ initial, initialItems, media, pdfs, exportNa
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileEl = useRef<HTMLInputElement>(null);
   const [, setTick] = useState(0);
+  const [recs, setRecs] = useState<Recording[]>(recordings);
+  const recsRef = useRef(recs); recsRef.current = recs;
+  const loop = useRef(0);
   const cam = useRef<Camera>(view ?? { x: 0, y: 0, zoom: 1 });
   const needFit = useRef(!view && initial.length > 0);
   const viewTimer = useRef<number>();
@@ -70,7 +76,7 @@ export default function InkCanvas({ initial, initialItems, media, pdfs, exportNa
   // history
   const hist = useRef<{ u: Op[]; r: Op[] }>({ u: [], r: [] });
   const [, setVer] = useState(0);
-  const api = useRef<{ undo(): void; redo(): void; del(): void; tool(t: ToolName): void; image(b: Blob, at?: Pt): void; file(f: File, at?: Pt): void; text(t: string): void; finish(): void }>(null!);
+  const api = useRef<{ undo(): void; redo(): void; del(): void; tool(t: ToolName): void; image(b: Blob, at?: Pt): void; file(f: File, at?: Pt): void; text(t: string): void; finish(): void; stopRec(): Promise<void> }>(null!);
 
   const baseCtx = () => baseEl.current!.getContext("2d")!;
   const liveCtx = () => liveEl.current!.getContext("2d", { desynchronized: true })!;
@@ -83,10 +89,11 @@ export default function InkCanvas({ initial, initialItems, media, pdfs, exportNa
     return null;
   };
   const layer = (): ItemLayer => ({ items: items.current.values(), hidden: hiddenItems.current, image: getImage, pdf: (it, px) => pdfs.bitmap(it, px) });
+  const replayInfo = (): Replay | null => { const p = audio.player; return p.active && p.rec ? { from: p.rec.startedAt, to: p.rec.startedAt + Math.max(p.rec.durationMs, 1), at: p.at } : null; };
   const doPaint = () => {
     if (!baseEl.current) return;
     const t0 = performance.now();
-    const st = paintBase(baseCtx(), index.current, cam.current, size.current.dpr, hidden.current, layer());
+    const st = paintBase(baseCtx(), index.current, cam.current, size.current.dpr, hidden.current, layer(), replayInfo());
     if (perf.current) {
       const ms = performance.now() - t0;
       const arr = ((window as unknown as { __penPerf?: number[] }).__penPerf ??= []);
@@ -227,6 +234,22 @@ export default function InkCanvas({ initial, initialItems, media, pdfs, exportNa
       patch({ tool: "lasso" }); setSelection([], [it]);
     } catch (e) { onError(e instanceof Error ? e.message : String(e)); }
   };
+  const addRec = (r: Recording) => { setRecs((x) => [...x, r]); onRec({ add: [r] }); };
+  const replaceRec = (r: Recording) => { setRecs((x) => x.map((y) => (y.id === r.id ? r : y))); onRec({ remove: [r.id], add: [r] }); };
+  const removeRec = (id: string) => { if (audio.player.rec?.id === id) audio.player.exit(); setRecs((x) => x.filter((y) => y.id !== id)); onRec({ remove: [id] }); };
+  const startRecording = async () => { try { addRec(await audio.recorder.start()); } catch (e) { onError(e instanceof Error ? e.message : String(e)); } };
+  const stopRecording = async () => { const fin = await audio.recorder.stop(); if (fin) replaceRec(fin); };
+  /** Listen tool: tap writing -> jump the recording to the moment that stroke was written. */
+  const listenAt = async (w: Pt) => {
+    const tol = 10 / cam.current.zoom;
+    const hit = index.current.query({ minX: w.x - tol, minY: w.y - tol, maxX: w.x + tol, maxY: w.y + tol }).reverse().find((s) => strokeHit(s, w.x, w.y, tol));
+    if (!recsRef.current.length) return onNotice("Record some audio first, then tap your writing to hear it.");
+    if (!hit) return onNotice("Tap on ink to hear what was said when it was written.");
+    const t = nearestPointTime(hit, w.x, w.y), rec = recordingAt(recsRef.current, t);
+    if (!rec) return onNotice("That writing wasn't made during a recording.");
+    try { await audio.player.load(rec); audio.player.seek(Math.max(0, offsetMs(rec, t) - 300)); await audio.player.play(); onNotice(""); }
+    catch (e) { onError(e instanceof Error ? e.message : String(e)); }
+  };
   const insertPdf = async (file: Blob, at?: Pt) => {
     try {
       const src = await pdfs.save(new Uint8Array(await file.arrayBuffer()));
@@ -258,7 +281,7 @@ export default function InkCanvas({ initial, initialItems, media, pdfs, exportNa
     setSettings((s) => { const n = { ...s, ...p }; saveSettings(n); return n; });
     if (p.tool && p.tool !== "lasso") setSelection(null);
   };
-  api.current = { undo, redo, del: deleteSel, tool: (t) => patch({ tool: t }), image: insertImage, file: addFile, text: insertText, finish: finishEdit };
+  api.current = { undo, redo, del: deleteSel, tool: (t) => patch({ tool: t }), image: insertImage, file: addFile, text: insertText, finish: finishEdit, stopRec: stopRecording };
 
   // ---------- setup ----------
   useEffect(() => {
@@ -287,7 +310,7 @@ export default function InkCanvas({ initial, initialItems, media, pdfs, exportNa
       if (mod && e.code === "KeyZ") { if (!window.pen) { e.preventDefault(); (e.shiftKey ? api.current.redo : api.current.undo)(); } return; } // desktop app: handled by the menu
       if (e.code === "Space") { space.current = true; e.preventDefault(); return; }
       if (mod || e.altKey) return;
-      const t: Record<string, ToolName> = { KeyP: "pen", KeyH: "highlighter", KeyE: "eraser", KeyL: "lasso", KeyT: "text" };
+      const t: Record<string, ToolName> = { KeyP: "pen", KeyH: "highlighter", KeyE: "eraser", KeyL: "lasso", KeyT: "text", KeyA: "listen" };
       if (t[e.code]) api.current.tool(t[e.code]);
       else if (e.code === "Delete" || e.code === "Backspace") api.current.del();
       else if (e.code === "Escape") setSelection(null);
@@ -306,8 +329,15 @@ export default function InkCanvas({ initial, initialItems, media, pdfs, exportNa
     window.addEventListener("dragover", stop); window.addEventListener("drop", stop);
     pdfs.onUpdate = scheduleBase; pdfs.onError = onError;
     const unreg1 = registerEditor({ undo: () => api.current.undo(), redo: () => api.current.redo() });
-    const unreg2 = registerPreFlush(() => api.current.finish());
-    const unreg = () => { unreg1(); unreg2(); };
+    const unreg2 = registerPreFlush(async () => { api.current.finish(); await api.current.stopRec(); });
+    const unsub = audio.subscribe(() => { // repaint with the audio: every frame while playing, once when paused/seeked
+      if (audio.player.playing) { if (!loop.current) { const tickf = () => { scheduleBase(); loop.current = audio.player.playing ? requestAnimationFrame(tickf) : 0; }; loop.current = requestAnimationFrame(tickf); } }
+      else scheduleBase();
+    });
+    audio.recorder.onProgress = (r) => replaceRec(r); audio.recorder.onError = onError;
+    audio.player.onDuration = (id, ms) => { const r = recsRef.current.find((x) => x.id === id); if (r) { const f = { ...r, durationMs: ms }; delete f.open; replaceRec(f); } };
+    audio.player.onError = onError;
+    const unreg = () => { unreg1(); unreg2(); unsub(); cancelAnimationFrame(loop.current); };
     const rafs = raf.current;
     return () => {
       ro.disconnect(); cv.removeEventListener("wheel", onWheel);
@@ -385,6 +415,7 @@ export default function InkCanvas({ initial, initialItems, media, pdfs, exportNa
     const sp = local(e), w = toWorld(cam.current, sp.x, sp.y);
     e.currentTarget.setPointerCapture(e.pointerId);
     if (editRef.current) finishEdit(); // clicking the canvas commits the text being typed
+    if (tool === "listen") { listenAt(w); return; }
     if (tool === "text") {
       const hit = hitItem(items.current.values(), w.x, w.y, "text") as TextItem | null;
       startEdit(hit ? { id: hit.id, x: hit.x, y: hit.y, w: hit.w, size: hit.size, color: hit.color, text: hit.text, orig: hit }
@@ -529,6 +560,7 @@ export default function InkCanvas({ initial, initialItems, media, pdfs, exportNa
   const c0 = cam.current;
   return (
     <div className="ink-root">
+      <AudioBar recs={recs} audio={audio} onStart={startRecording} onStop={stopRecording} onDelete={removeRec} onError={onError} />
       <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={[...items.current.values()].some((i) => i.k === "pdf")} onExport={exportPdf} />
       <input ref={fileEl} type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" multiple hidden
         onChange={(e) => { [...(e.target.files ?? [])].forEach((f) => addFile(f)); e.target.value = ""; }} />

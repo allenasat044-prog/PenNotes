@@ -1,4 +1,4 @@
-export type ToolName = "pen" | "highlighter" | "eraser" | "lasso" | "text";
+export type ToolName = "pen" | "highlighter" | "eraser" | "lasso" | "text" | "listen";
 export interface Settings {
   tool: ToolName; penColor: string; penWidth: number; hlColor: string; hlWidth: number;
   eraserMode: "stroke" | "pixel"; eraserSize: number; snap: boolean; textSize: number; textColor: string;
@@ -14,7 +14,7 @@ const HL_COLORS = ["#ffd43b", "#69db7c", "#ff8787", "#74c0fc", "#da77f2"];
 const PEN_W = [2, 4, 8], HL_W = [14, 22, 34], ER_SIZES = [8, 14, 28], TEXT_SIZES = [16, 22, 32, 48];
 const TOOLS: { id: ToolName; label: string; key: string }[] = [
   { id: "pen", label: "Pen", key: "P" }, { id: "highlighter", label: "Highlighter", key: "H" },
-  { id: "eraser", label: "Eraser", key: "E" }, { id: "lasso", label: "Select", key: "L" }, { id: "text", label: "Text", key: "T" },
+  { id: "eraser", label: "Eraser", key: "E" }, { id: "lasso", label: "Select", key: "L" }, { id: "text", label: "Text", key: "T" }, { id: "listen", label: "Listen", key: "A" },
 ];
 
 interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void }
@@ -76,6 +76,7 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
           </div>
         </>
       )}
+      {s.tool === "listen" && <span className="hint">Tap your writing to hear what was said when you wrote it</span>}
       {s.tool === "lasso" && <button disabled={!selCount} onClick={del}>Delete{selCount ? ` (${selCount})` : ""}</button>}
       <span className="grow" />
       {hasPdf && <button onClick={onExport} title="Save the PDF pages with your ink, text and images on top">Export PDF</button>}

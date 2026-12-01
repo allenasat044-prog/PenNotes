@@ -20,9 +20,12 @@ export interface ImageItem { id: string; k: "image"; x: number; y: number; w: nu
 /** One page of an imported PDF, placed in world space (pages are stacked top to bottom). `doc` groups the pages of one import. `page` is 1-based. Locked background: ink is separate. */
 export interface PdfPageItem { id: string; k: "pdf"; x: number; y: number; w: number; h: number; src: string; page: number; doc: string }
 export type Item = TextItem | ImageItem | PdfPageItem;
+/** An audio recording. `startedAt` is epoch ms (same clock as Stroke.t0), so a stroke point's offset into the audio is
+ *  stroke.t0 + point.t - startedAt. `open` = still being recorded / not finalised (set while recording, cleared on stop or recovery). */
+export interface Recording { id: string; src: string; startedAt: number; durationMs: number; open?: true }
 /** Snapshot file `<Title>.note.json` (v2). Journal lines in `<Title>.note.journal` with q > seq are replayed on open. */
-export interface NoteFileV2 { version: 2; id: string; createdAt: number; updatedAt: number; seq: number; view?: View; pages: { id: string; strokes: StrokeRec[]; items?: Item[] }[] }
-export interface JournalLine { q: number; a?: StrokeRec[]; r?: string[]; ia?: Item[]; ir?: string[]; v?: View }
+export interface NoteFileV2 { version: 2; id: string; createdAt: number; updatedAt: number; seq: number; view?: View; pages: { id: string; strokes: StrokeRec[]; items?: Item[]; recordings?: Recording[] }[] }
+export interface JournalLine { q: number; a?: StrokeRec[]; r?: string[]; ia?: Item[]; ir?: string[]; ra?: Recording[]; rr?: string[]; v?: View }
 /** Legacy v1 file (Stages 1-4): full stroke objects. Still readable; rewritten as v2 on first save. */
 export interface NoteDoc {
   version: 1;

@@ -1,12 +1,12 @@
 import type { VaultAdapter } from "./adapter";
-import type { Item, JournalLine, NoteDoc, NoteFileV2, Stroke, StrokeRec, View } from "./types";
+import type { Item, JournalLine, NoteDoc, NoteFileV2, Recording, Stroke, StrokeRec, View } from "./types";
 import { encodeStroke, lazyStroke } from "./codec";
 import { journalPath } from "./paths";
 
 export type SaveStatus = "saved" | "saving" | "unsaved";
 export interface SessionHooks { onStatus?(s: SaveStatus): void; onError?(msg: string): void }
 export interface SessionOpts { flushMs?: number; compactLines?: number; compactBytes?: number }
-export interface OpenInfo { strokes: Stroke[]; items: Item[]; view?: View }
+export interface OpenInfo { strokes: Stroke[]; items: Item[]; recordings: Recording[]; view?: View }
 /** One undoable edit. Strokes and items are immutable: an edit removes old objects and adds new ones (an item may keep its id). */
 export type Op = { removed: Stroke[]; added: Stroke[]; removedItems?: Item[]; addedItems?: Item[] };
 
@@ -22,6 +22,7 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export class NoteSession {
   private strokes = new Map<string, Stroke>(); // insertion order = paint order
   private items = new Map<string, Item>();
+  private recs = new Map<string, Recording>();
   private meta: { id: string; createdAt: number; pageId: string } = { id: uid(), createdAt: Date.now(), pageId: uid() };
   private seq = 0;
   private snapSeq = 0;
@@ -56,6 +57,7 @@ export class NoteSession {
       this.snapSeq = this.seq = raw.seq ?? 0;
       for (const rec of pg?.strokes ?? []) { const s = lazyStroke(rec); this.strokes.set(s.id, s); }
       for (const it of pg?.items ?? []) this.items.set(it.id, it);
+      for (const r of pg?.recordings ?? []) this.recs.set(r.id, r);
     } else if (raw.version === 1) {
       const pg = raw.pages?.[0];
       this.meta = { id: raw.id, createdAt: raw.createdAt, pageId: pg?.id ?? uid() };
@@ -77,7 +79,7 @@ export class NoteSession {
       if (replayed || torn) await this.compactNow(); // fold recovered edits into a clean snapshot, then drop the journal
       else await this.fs.remove(this.jpath).catch(() => {});
     }
-    return { strokes: [...this.strokes.values()], items: [...this.items.values()], view: this.view };
+    return { strokes: [...this.strokes.values()], items: [...this.items.values()], recordings: [...this.recs.values()], view: this.view };
   }
 
   private apply(j: JournalLine) {
@@ -85,6 +87,8 @@ export class NoteSession {
     for (const rec of j.a ?? []) { const s = lazyStroke(rec); this.strokes.set(s.id, s); }
     for (const id of j.ir ?? []) this.items.delete(id);
     for (const it of j.ia ?? []) this.items.set(it.id, it);
+    for (const id of j.rr ?? []) this.recs.delete(id);
+    for (const r of j.ra ?? []) this.recs.set(r.id, r);
     if (j.v) this.view = j.v;
   }
 
@@ -104,6 +108,16 @@ export class NoteSession {
     this.pending.push(line);
     this.hooks.onStatus?.("unsaved");
     this.schedule(this.o.flushMs); // deadline from the FIRST pending edit; later edits never push it back
+  }
+  /** Add/replace/remove audio recordings (not part of undo). Replace = remove + add with the same id. */
+  recordMeta(c: { add?: Recording[]; remove?: string[] }) {
+    if (this.closed || (!c.add?.length && !c.remove?.length)) return;
+    const line: JournalLine = { q: ++this.seq };
+    if (c.remove?.length) { line.rr = c.remove; for (const id of c.remove) this.recs.delete(id); }
+    if (c.add?.length) { line.ra = c.add; for (const r of c.add) this.recs.set(r.id, r); }
+    this.pending.push(line);
+    this.hooks.onStatus?.("unsaved");
+    this.schedule(this.o.flushMs);
   }
   setView(v: View) {
     if (this.closed) return;
@@ -148,7 +162,7 @@ export class NoteSession {
   private async compactNow() {
     const strokes: StrokeRec[] = [...this.strokes.values()].map(encodeStroke);
     const seq = this.seq;
-    const file: NoteFileV2 = { version: 2, id: this.meta.id, createdAt: this.meta.createdAt, updatedAt: Date.now(), seq, ...(this.view ? { view: this.view } : {}), pages: [{ id: this.meta.pageId, strokes, ...(this.items.size ? { items: [...this.items.values()] } : {}) }] };
+    const file: NoteFileV2 = { version: 2, id: this.meta.id, createdAt: this.meta.createdAt, updatedAt: Date.now(), seq, ...(this.view ? { view: this.view } : {}), pages: [{ id: this.meta.pageId, strokes, ...(this.items.size ? { items: [...this.items.values()] } : {}), ...(this.recs.size ? { recordings: [...this.recs.values()] } : {}) }] };
     await this.fs.write(this.path, JSON.stringify(file));
     this.snapSeq = seq;
     await this.fs.remove(this.jpath).catch(() => {}); // if this fails the journal is harmless: replay skips q <= seq
