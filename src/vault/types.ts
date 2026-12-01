@@ -17,7 +17,9 @@ export interface StrokeRec { id: string; t: "p" | "h"; c: string; w: number; t0:
 /** Non-ink objects on the canvas. World units, like strokes. Immutable: an edit replaces the item (same id). */
 export interface TextItem { id: string; k: "text"; x: number; y: number; w: number; text: string; size: number; color: string }
 export interface ImageItem { id: string; k: "image"; x: number; y: number; w: number; h: number; src: string } // src = vault-relative "attachments/<hash>.<ext>"
-export type Item = TextItem | ImageItem;
+/** One page of an imported PDF, placed in world space (pages are stacked top to bottom). `doc` groups the pages of one import. `page` is 1-based. Locked background: ink is separate. */
+export interface PdfPageItem { id: string; k: "pdf"; x: number; y: number; w: number; h: number; src: string; page: number; doc: string }
+export type Item = TextItem | ImageItem | PdfPageItem;
 /** Snapshot file `<Title>.note.json` (v2). Journal lines in `<Title>.note.journal` with q > seq are replayed on open. */
 export interface NoteFileV2 { version: 2; id: string; createdAt: number; updatedAt: number; seq: number; view?: View; pages: { id: string; strokes: StrokeRec[]; items?: Item[] }[] }
 export interface JournalLine { q: number; a?: StrokeRec[]; r?: string[]; ia?: Item[]; ir?: string[]; v?: View }

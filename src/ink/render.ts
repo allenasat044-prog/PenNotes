@@ -30,13 +30,16 @@ function outlineToSvg(p: number[][]): string {
   return d + "Z";
 }
 
-export function buildPath(s: Stroke, final: boolean): Path2D {
+/** Outline polygon of a stroke (also used by the PDF exporter so print matches screen). */
+export function strokeOutline(s: Stroke, final: boolean): number[][] {
   const hl = s.tool === "highlighter"; // highlighter: constant width, no pressure
-  const outline = getStroke(s.points, {
+  return getStroke(s.points, {
     size: s.width, thinning: hl ? 0 : 0.6, smoothing: 0.5, streamline: 0.5,
     simulatePressure: hl ? false : !!s.simulatePressure, last: final,
   });
-  return new Path2D(outlineToSvg(outline));
+}
+export function buildPath(s: Stroke, final: boolean): Path2D {
+  return new Path2D(outlineToSvg(strokeOutline(s, final)));
 }
 
 // Both caches are filled lazily, only for strokes that actually get drawn.

@@ -61,6 +61,9 @@ export class StrokeIndex {
     return out.sort((a, b) => this.order.get(a)! - this.order.get(b)!);
   }
 
+  /** Every stroke in paint order. */
+  list(): Stroke[] { return [...this.order.keys()]; }
+
   /** Bounds of all ink, or null if empty. */
   bounds(): Rect | null {
     if (this.dirty) {

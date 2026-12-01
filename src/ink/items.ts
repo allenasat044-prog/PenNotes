@@ -1,4 +1,4 @@
-import type { ImageItem, Item, TextItem } from "../vault/types";
+import type { ImageItem, Item, PdfPageItem, TextItem } from "../vault/types";
 import { intersects, type Rect } from "./bounds";
 
 export const LINE = 1.3;
@@ -40,11 +40,11 @@ export function itemBounds(i: Item, measure?: Measure): Rect {
   const h = i.k === "text" ? layoutText(i, measure).h : i.h;
   return { minX: i.x, minY: i.y, maxX: i.x + i.w, maxY: i.y + h };
 }
-/** Topmost item under (x,y) (later = on top), optionally only of one kind. */
+/** Topmost item under (x,y) (later = on top). PDF pages are locked background: only found when asked for by kind. */
 export function hitItem(items: Iterable<Item>, x: number, y: number, kind?: Item["k"], measure?: Measure): Item | null {
   let hit: Item | null = null;
   for (const i of items) {
-    if (kind && i.k !== kind) continue;
+    if (kind ? i.k !== kind : i.k === "pdf") continue;
     const b = itemBounds(i, measure);
     if (x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY) hit = i;
   }
@@ -58,22 +58,31 @@ export function transformItem(i: Item, ax: number, ay: number, k: number, dx: nu
   return i.k === "text" ? { ...i, x, y, w: r2(i.w * k), size: Math.max(4, r2(i.size * k)) } : { ...i, x, y, w: r2(i.w * k), h: r2(i.h * k) };
 }
 
-export interface ItemLayer { items: Iterable<Item>; hidden: Set<Item> | null; image(src: string): ImageBitmap | null }
+export interface ItemLayer { items: Iterable<Item>; hidden: Set<Item> | null; image(src: string): ImageBitmap | null; pdf(item: PdfPageItem, pxWidth: number): ImageBitmap | null }
 
-export function paintItem(ctx: CanvasRenderingContext2D, i: Item, image: (src: string) => ImageBitmap | null) {
+export function paintItem(ctx: CanvasRenderingContext2D, i: Item, layer: Pick<ItemLayer, "image" | "pdf">) {
   if (i.k === "text") {
     const { lines } = layoutText(i), lh = i.size * LINE;
     ctx.fillStyle = i.color; ctx.font = FONT(i.size); ctx.textBaseline = "top";
     lines.forEach((ln, n) => ln && ctx.fillText(ln, i.x, i.y + n * lh + (lh - i.size) / 2));
+  } else if (i.k === "pdf") {
+    const a = ctx.getTransform().a; // device pixels per world unit: pick a render resolution that matches the zoom
+    const bmp = layer.pdf(i, i.w * a);
+    ctx.fillStyle = "#fff"; ctx.fillRect(i.x, i.y, i.w, i.h);
+    if (bmp) ctx.drawImage(bmp, i.x, i.y, i.w, i.h);
+    ctx.strokeStyle = "rgba(60,70,80,.3)"; ctx.lineWidth = 1 / a; ctx.strokeRect(i.x, i.y, i.w, i.h);
   } else {
-    const bmp = image((i as ImageItem).src);
+    const bmp = layer.image((i as ImageItem).src);
     if (bmp) ctx.drawImage(bmp, i.x, i.y, i.w, i.h);
     else { ctx.fillStyle = "rgba(120,135,150,.15)"; ctx.fillRect(i.x, i.y, i.w, i.h); } // loading / missing
   }
 }
 export function paintItems(ctx: CanvasRenderingContext2D, layer: ItemLayer, view: Rect) {
-  for (const i of layer.items) {
-    if (layer.hidden?.has(i) || !intersects(itemBounds(i), view)) continue;
-    paintItem(ctx, i, layer.image);
+  const list = [...layer.items]; // materialise: the layer may hand us a one-shot iterator and we loop twice
+  for (const pass of [0, 1]) { // pass 0: PDF pages (background), pass 1: images and text
+    for (const i of list) {
+      if ((i.k === "pdf") !== (pass === 0) || layer.hidden?.has(i) || !intersects(itemBounds(i), view)) continue;
+      paintItem(ctx, i, layer);
+    }
   }
 }

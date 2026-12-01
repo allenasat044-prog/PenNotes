@@ -1,0 +1,114 @@
+import { PDFDocument, pushGraphicsState, popGraphicsState, concatTransformationMatrix, rectangle, clip, endPath, moveTo, appendBezierCurve, closePath, fill, setFillingRgbColor, setGraphicsState, drawObject, type PDFOperator, type PDFPage } from "pdf-lib";
+import type { ImageItem, Item, PdfPageItem, Stroke, TextItem } from "../vault/types";
+import { strokeBounds, intersects, type Rect } from "../ink/bounds";
+import { strokeOutline, HL_ALPHA } from "../ink/render";
+import { itemBounds, type Measure } from "../ink/items";
+import { sniffImage } from "../vault/media";
+
+export interface ExportDeps {
+  strokes: Stroke[]; items: Item[];
+  pdfBytes(src: string): Promise<Uint8Array>;
+  imageBytes(src: string): Promise<Uint8Array>;
+  /** Text boxes are rasterised (keeps any Unicode and looks identical to the screen). */
+  rasterizeText(item: TextItem): Promise<Uint8Array>;
+  /** Convert gif/webp (unsupported by PDF) to PNG. */
+  toPng(bytes: Uint8Array): Promise<Uint8Array>;
+  /** Text metrics; defaults to the browser canvas (tests inject a fake). */
+  measure?: Measure;
+}
+type M6 = [number, number, number, number, number, number];
+
+/** World -> PDF user space for one placed page. World is y-down; the page's visual space is y-down too (rotation applied). */
+export function pageMatrix(rot: number, W: number, H: number, ox: number, oy: number, ix: number, iy: number, s: number): M6 {
+  const r = ((Math.round(rot / 90) * 90) % 360 + 360) % 360;
+  const [a, b, c, d, e, f]: M6 = r === 0 ? [1, 0, 0, -1, ox, oy + H] : r === 90 ? [0, 1, 1, 0, ox, oy] : r === 180 ? [-1, 0, 0, 1, ox + W, oy] : [0, -1, -1, 0, ox + W, oy + H];
+  return [a * s, b * s, c * s, d * s, e - s * (a * ix + c * iy), f - s * (b * ix + d * iy)];
+}
+export const applyM = (m: M6, x: number, y: number): [number, number] => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+
+const rgb = (hex: string): [number, number, number] => { const n = parseInt(hex.replace("#", ""), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
+const mid = (a: number[], b: number[]) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+
+/** Same midpoint-smoothed quadratic chain the canvas draws, as cubic Béziers. */
+function outlineOps(p: number[][]): PDFOperator[] {
+  if (p.length < 4) return [];
+  const ops: PDFOperator[] = [moveTo(p[0][0], p[0][1])];
+  let cur = p[0];
+  const quad = (c: number[], e: number[]) => {
+    ops.push(appendBezierCurve(cur[0] + (2 / 3) * (c[0] - cur[0]), cur[1] + (2 / 3) * (c[1] - cur[1]), e[0] + (2 / 3) * (c[0] - e[0]), e[1] + (2 / 3) * (c[1] - e[1]), e[0], e[1]));
+    cur = e;
+  };
+  quad(p[1], mid(p[1], p[2]));
+  for (let i = 2; i < p.length - 1; i++) quad(p[i], mid(p[i], p[i + 1]));
+  ops.push(closePath(), fill());
+  return ops;
+}
+
+/** The note's PDF pages, each with its ink, images and text drawn on top. Ink stays vector. */
+export async function exportAnnotatedPdf(d: ExportDeps): Promise<Uint8Array> {
+  const pages = d.items.filter((i): i is PdfPageItem => i.k === "pdf");
+  if (!pages.length) throw new Error("This note has no PDF pages to export.");
+  // keep document order (first appearance), pages ascending within a document
+  const docOrder = [...new Set(pages.map((p) => p.doc))];
+  pages.sort((a, b) => docOrder.indexOf(a.doc) - docOrder.indexOf(b.doc) || a.page - b.page);
+
+  const out = await PDFDocument.create();
+  const sources = new Map<string, PDFDocument>();
+  const copied = new Map<string, import("pdf-lib").PDFPage>();
+  for (const src of [...new Set(pages.map((p) => p.src))]) {
+    const doc = await PDFDocument.load(await d.pdfBytes(src), { ignoreEncryption: true });
+    sources.set(src, doc);
+    const wanted = [...new Set(pages.filter((p) => p.src === src).map((p) => p.page))].sort((a, b) => a - b);
+    const cp = await out.copyPages(doc, wanted.map((n) => n - 1)); // one call per source so shared resources are not duplicated
+    wanted.forEach((n, k) => copied.set(`${src}#${n}`, cp[k]));
+  }
+
+  const strokes = [...d.strokes].sort((a, b) => Number(b.tool === "highlighter") - Number(a.tool === "highlighter")); // highlighters under pens (stable)
+  const overlay = d.items.filter((i) => i.k !== "pdf");
+  const embedded = new Map<string, import("pdf-lib").PDFImage>();
+  const embed = async (key: string, get: () => Promise<{ bytes: Uint8Array; kind: "png" | "jpg" }>) => {
+    let img = embedded.get(key);
+    if (!img) { const { bytes, kind } = await get(); img = kind === "png" ? await out.embedPng(bytes) : await out.embedJpg(bytes); embedded.set(key, img); }
+    return img;
+  };
+
+  for (const it of pages) {
+    const page: PDFPage = copied.get(`${it.src}#${it.page}`)!;
+    // a page that appears twice in the note needs its own copy
+    const target = out.getPages().includes(page) ? out.addPage(await cloneOf(out, sources.get(it.src)!, it.page)) : out.addPage(page);
+    const box = target.getCropBox(), rot = target.getRotation().angle;
+    const rotated = Math.round(rot / 90) % 2 !== 0;
+    const s = (rotated ? box.height : box.width) / it.w;
+    const m = pageMatrix(rot, box.width, box.height, box.x, box.y, it.x, it.y, s);
+    const view: Rect = { minX: it.x, minY: it.y, maxX: it.x + it.w, maxY: it.y + it.h };
+
+    const ops: PDFOperator[] = [pushGraphicsState(), concatTransformationMatrix(...m), rectangle(it.x, it.y, it.w, it.h), clip(), endPath()];
+    // images and text (under the ink)
+    for (const o of overlay) {
+      if (!intersects(itemBounds(o, d.measure), view)) continue;
+      const img = o.k === "image"
+        ? await embed(o.src, async () => { const b = await d.imageBytes((o as ImageItem).src); const k = sniffImage(b); return k === "png" || k === "jpg" ? { bytes: b, kind: k } : { bytes: await d.toPng(b), kind: "png" as const }; })
+        : await embed("text:" + o.id + ":" + (o as TextItem).text + ":" + (o as TextItem).size, async () => ({ bytes: await d.rasterizeText(o as TextItem), kind: "png" as const }));
+      const name = target.node.newXObject("Img", img.ref), b = itemBounds(o, d.measure);
+      ops.push(pushGraphicsState(), concatTransformationMatrix(b.maxX - b.minX, 0, 0, -(b.maxY - b.minY), b.minX, b.maxY), drawObject(name), popGraphicsState());
+    }
+    // ink
+    let hlName: ReturnType<typeof target.node.newExtGState> | null = null;
+    for (const st of strokes) {
+      if (!intersects(strokeBounds(st), view)) continue;
+      const poly = outlineOps(strokeOutline(st, true));
+      if (!poly.length) continue;
+      const hl = st.tool === "highlighter";
+      ops.push(pushGraphicsState());
+      if (hl) { hlName ??= target.node.newExtGState("GSHL", out.context.obj({ Type: "ExtGState", ca: HL_ALPHA, CA: HL_ALPHA })); ops.push(setGraphicsState(hlName)); }
+      ops.push(setFillingRgbColor(...rgb(st.color)), ...poly, popGraphicsState());
+    }
+    ops.push(popGraphicsState());
+    target.pushOperators(...ops);
+  }
+  return out.save();
+}
+
+async function cloneOf(out: PDFDocument, src: PDFDocument, pageNo: number) {
+  return (await out.copyPages(src, [pageNo - 1]))[0];
+}

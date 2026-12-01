@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Vault } from "./vault/vault";
 import type { Stroke, View } from "./vault/types";
 import { MediaStore } from "./vault/media";
+import { PdfStore } from "./vault/pdf";
 import { NoteSession, type OpenInfo, type Op, type SaveStatus } from "./vault/noteStore";
 import InkCanvas from "./ink/InkCanvas";
 import { registerFlush } from "./flushRegistry";
@@ -15,6 +16,9 @@ export default function NoteView({ vault, path, title, onClose }: { vault: Vault
   const sess = useRef<NoteSession | null>(null);
   const media = useMemo(() => new MediaStore(vault.fs), [vault]);
   useEffect(() => () => media.dispose(), [media]);
+  const pdfs = useMemo(() => new PdfStore(vault.fs), [vault]);
+  useEffect(() => () => pdfs.dispose(), [pdfs]);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -32,8 +36,9 @@ export default function NoteView({ vault, path, title, onClose }: { vault: Vault
         <h2>{title}</h2>
         <span className={`status ${status}`} role="status">{label[status]}</span>
       </header>
-      {error && <p className="error">{error}</p>}
-      {info && <InkCanvas initial={info.strokes} initialItems={info.items} media={media} onError={setError} view={info.view} onOp={(op: Op) => sess.current?.record(op)} onView={(v: View) => sess.current?.setView(v)} />}
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="notice" role="status">{notice}</p>}
+      {info && <InkCanvas initial={info.strokes} initialItems={info.items} media={media} pdfs={pdfs} exportName={title} onNotice={setNotice} onError={setError} view={info.view} onOp={(op: Op) => sess.current?.record(op)} onView={(v: View) => sess.current?.setView(v)} />}
     </section>
   );
 }

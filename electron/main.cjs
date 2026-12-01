@@ -70,6 +70,19 @@ ipcMain.handle("fs:writeBytes", async (_e, r, p, data) => {
   try { await h.writeFile(Buffer.from(data)); await h.sync(); } finally { await h.close(); }
   await fs.rename(tmp, file);
 });
+// Export: the user picks where to save (native dialog). PENNOTES_EXPORT_DIR skips the dialog (automated tests only).
+ipcMain.handle("export:save", async (_e, name, data) => {
+  const safeName = path.basename(String(name)).replace(/[\\/:*?"<>|]/g, "_") || "export.pdf";
+  let file;
+  if (process.env.PENNOTES_EXPORT_DIR) file = path.join(process.env.PENNOTES_EXPORT_DIR, safeName);
+  else {
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath("documents"), safeName), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    if (r.canceled || !r.filePath) return null;
+    file = r.filePath;
+  }
+  await fs.writeFile(file, Buffer.from(data));
+  return file;
+});
 ipcMain.handle("fs:exists", (_e, r, p) => exists(safe(r, p)));
 ipcMain.handle("fs:mkdir", (_e, r, p) => fs.mkdir(safe(r, p), { recursive: true }));
 ipcMain.handle("fs:remove", (_e, r, p) => {

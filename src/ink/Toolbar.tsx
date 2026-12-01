@@ -17,9 +17,9 @@ const TOOLS: { id: ToolName; label: string; key: string }[] = [
   { id: "eraser", label: "Eraser", key: "E" }, { id: "lasso", label: "Select", key: "L" }, { id: "text", label: "Text", key: "T" },
 ];
 
-interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void }
+interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void }
 
-export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage }: Props) {
+export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, hasPdf, onExport }: Props) {
   const hl = s.tool === "highlighter", drawing = s.tool === "pen" || hl;
   const colors = hl ? HL_COLORS : PEN_COLORS, color = hl ? s.hlColor : s.penColor;
   const widths = hl ? HL_W : PEN_W, width = hl ? s.hlWidth : s.penWidth;
@@ -78,7 +78,8 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
       )}
       {s.tool === "lasso" && <button disabled={!selCount} onClick={del}>Delete{selCount ? ` (${selCount})` : ""}</button>}
       <span className="grow" />
-      <button onClick={onImage} title="Insert an image (or paste / drag one in)">Image…</button>
+      {hasPdf && <button onClick={onExport} title="Save the PDF pages with your ink, text and images on top">Export PDF</button>}
+      <button onClick={onImage} title="Insert an image or a PDF (or paste / drag one in)">Insert…</button>
       <button disabled={!canUndo} onClick={undo} title="Undo (Ctrl/Cmd+Z)">Undo</button>
       <button disabled={!canRedo} onClick={redo} title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
     </div>

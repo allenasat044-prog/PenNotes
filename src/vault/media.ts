@@ -12,7 +12,7 @@ export function sniffImage(b: Uint8Array): keyof typeof MIME | null {
   if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "webp";
   return null;
 }
-async function sha16(b: Uint8Array) {
+export async function sha16(b: Uint8Array) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", b as unknown as BufferSource));
   return [...d.slice(0, 8)].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
@@ -41,5 +41,6 @@ export class MediaStore {
     }
     return p;
   }
+  bytesOf(src: string) { return this.fs.readBytes(src); }
   dispose() { for (const p of this.cache.values()) p.then((b) => b?.close?.()); this.cache.clear(); }
 }

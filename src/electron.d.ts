@@ -7,6 +7,7 @@ export interface PenApi {
     readBytes(root: string, p: string): Promise<Uint8Array>; writeBytes(root: string, p: string, data: Uint8Array): Promise<void>; exists(root: string, p: string): Promise<boolean>; mkdir(root: string, p: string): Promise<void>;
     remove(root: string, p: string): Promise<void>; move(root: string, a: string, b: string): Promise<void>;
   };
+  saveFile(name: string, bytes: Uint8Array): Promise<string | null>;
   onMenu(cb: (cmd: string) => void): () => void;
   flushed(): void;
 }

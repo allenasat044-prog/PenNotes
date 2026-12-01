@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
-import type { ImageItem, Item, Stroke, TextItem, View } from "../vault/types";
+import type { ImageItem, Item, PdfPageItem, Stroke, TextItem, View } from "../vault/types";
+import type { PdfStore } from "../vault/pdf";
+import { browserDeps, saveFile } from "../export/browserDeps";
 import type { Op } from "../vault/noteStore";
 import type { MediaStore } from "../vault/media";
 import { applyCamera, clampZoom, clear, fitCamera, paintBase, paintStroke, toWorld, type Camera } from "./render";
@@ -20,7 +22,7 @@ type Drag = { id: number; kind: "move" | "scale"; start: Pt; ax: number; ay: num
 
 /** Input model: pen & mouse use the active tool. Fingers pan (1) / pinch-zoom (2), ignored while a pen is near.
  *  Space+drag or middle mouse pans. Wheel pans; Ctrl/Cmd+wheel zooms. Pen eraser end = eraser. */
-export default function InkCanvas({ initial, initialItems, media, view, onOp, onView, onError }: { initial: Stroke[]; initialItems: Item[]; media: MediaStore; view?: View; onOp: (op: Op) => void; onView: (v: View) => void; onError: (m: string) => void }) {
+export default function InkCanvas({ initial, initialItems, media, pdfs, exportName, view, onOp, onView, onError, onNotice }: { initial: Stroke[]; initialItems: Item[]; media: MediaStore; pdfs: PdfStore; exportName: string; view?: View; onOp: (op: Op) => void; onView: (v: View) => void; onError: (m: string) => void; onNotice: (m: string) => void }) {
   const wrap = useRef<HTMLDivElement>(null);
   const baseEl = useRef<HTMLCanvasElement>(null);
   const liveEl = useRef<HTMLCanvasElement>(null);
@@ -68,7 +70,7 @@ export default function InkCanvas({ initial, initialItems, media, view, onOp, on
   // history
   const hist = useRef<{ u: Op[]; r: Op[] }>({ u: [], r: [] });
   const [, setVer] = useState(0);
-  const api = useRef<{ undo(): void; redo(): void; del(): void; tool(t: ToolName): void; image(b: Blob, at?: Pt): void; text(t: string): void; finish(): void }>(null!);
+  const api = useRef<{ undo(): void; redo(): void; del(): void; tool(t: ToolName): void; image(b: Blob, at?: Pt): void; file(f: File, at?: Pt): void; text(t: string): void; finish(): void }>(null!);
 
   const baseCtx = () => baseEl.current!.getContext("2d")!;
   const liveCtx = () => liveEl.current!.getContext("2d", { desynchronized: true })!;
@@ -80,7 +82,7 @@ export default function InkCanvas({ initial, initialItems, media, view, onOp, on
     media.get(src).then((b) => { imgs.current.set(src, b); scheduleBase(); });
     return null;
   };
-  const layer = (): ItemLayer => ({ items: items.current.values(), hidden: hiddenItems.current, image: getImage });
+  const layer = (): ItemLayer => ({ items: items.current.values(), hidden: hiddenItems.current, image: getImage, pdf: (it, px) => pdfs.bitmap(it, px) });
   const doPaint = () => {
     if (!baseEl.current) return;
     const t0 = performance.now();
@@ -117,7 +119,7 @@ export default function InkCanvas({ initial, initialItems, media, view, onOp, on
       const d = drag.current;
       if (d) { // live preview of move/scale without touching stroke data
         ctx.save(); ctx.translate(d.ax + d.dx, d.ay + d.dy); ctx.scale(d.k, d.k); ctx.translate(-d.ax, -d.ay);
-        for (const it of sel.items) paintItem(ctx, it, getImage);
+        for (const it of sel.items) paintItem(ctx, it, layer());
         for (const s of sel.strokes) paintStroke(ctx, s);
         ctx.restore();
       }
@@ -225,12 +227,38 @@ export default function InkCanvas({ initial, initialItems, media, view, onOp, on
       patch({ tool: "lasso" }); setSelection([], [it]);
     } catch (e) { onError(e instanceof Error ? e.message : String(e)); }
   };
+  const insertPdf = async (file: Blob, at?: Pt) => {
+    try {
+      const src = await pdfs.save(new Uint8Array(await file.arrayBuffer()));
+      const sizes = await pdfs.layout(src);
+      if (!sizes.length) throw new Error("This PDF has no pages.");
+      if (sizes.length > 500) throw new Error("PDFs over 500 pages aren't supported yet.");
+      const c = cam.current, W = 800, doc = crypto.randomUUID();
+      const tl = at ? { x: at.x - W / 2, y: at.y - 40 } : toWorld(c, size.current.w / 2 - (W / 2) * c.zoom, 30);
+      let y = tl.y;
+      const list: PdfPageItem[] = sizes.map((s, n) => { const h = r2((W * s.h) / s.w), it: PdfPageItem = { id: crypto.randomUUID(), k: "pdf", x: r2(tl.x), y: r2(y), w: W, h, src, page: n + 1, doc }; y += h + 24; return it; });
+      commit({ removed: [], added: [], addedItems: list }); // one undo step for the whole document
+      const z = clampZoom((size.current.w - 60) / W); // show the first page at full width
+      setCam(tl.x - 30 / z, tl.y - 20 / z, z);
+      onNotice(`Imported ${sizes.length} page${sizes.length > 1 ? "s" : ""}. Draw on them with any tool; "Export PDF" saves the annotated pages.`);
+    } catch (e) { onError(e instanceof Error ? e.message : String(e)); }
+  };
+  const addFile = (f: File, at?: Pt) => (f.type === "application/pdf" || /\.pdf$/i.test(f.name) ? insertPdf(f, at) : insertImage(f, at));
+  const exportPdf = async () => {
+    try {
+      onNotice("Preparing PDF…");
+      const { exportAnnotatedPdf } = await import("../export/pdfExport"); // pdf-lib is only loaded when exporting
+      const bytes = await exportAnnotatedPdf({ strokes: index.current.list(), items: [...items.current.values()], pdfBytes: (s) => pdfs.bytesOf(s), imageBytes: (s) => media.bytesOf(s), ...browserDeps });
+      const where = await saveFile(`${exportName} (annotated).pdf`, bytes);
+      onNotice(where ? `Saved ${where}` : "");
+    } catch (e) { onNotice(""); onError(e instanceof Error ? e.message : String(e)); }
+  };
   const patch = (p: Partial<Settings>) => {
     if (editRef.current) finishEdit();
     setSettings((s) => { const n = { ...s, ...p }; saveSettings(n); return n; });
     if (p.tool && p.tool !== "lasso") setSelection(null);
   };
-  api.current = { undo, redo, del: deleteSel, tool: (t) => patch({ tool: t }), image: insertImage, text: insertText, finish: finishEdit };
+  api.current = { undo, redo, del: deleteSel, tool: (t) => patch({ tool: t }), image: insertImage, file: addFile, text: insertText, finish: finishEdit };
 
   // ---------- setup ----------
   useEffect(() => {
@@ -268,14 +296,15 @@ export default function InkCanvas({ initial, initialItems, media, view, onOp, on
     window.addEventListener("keydown", dn); window.addEventListener("keyup", up);
     const onPaste = (e: ClipboardEvent) => {
       if (typing(e.target) || !e.clipboardData) return;
-      const files = [...e.clipboardData.items].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f): f is File => !!f);
-      if (files.length) { e.preventDefault(); files.forEach((f, n) => api.current.image(f, n ? undefined : undefined)); return; }
+      const files = [...e.clipboardData.items].filter((i) => i.kind === "file" && (i.type.startsWith("image/") || i.type === "application/pdf")).map((i) => i.getAsFile()).filter((f): f is File => !!f);
+      if (files.length) { e.preventDefault(); files.forEach((f) => api.current.file(f)); return; }
       const text = e.clipboardData.getData("text/plain");
       if (text.trim()) { e.preventDefault(); api.current.text(text); }
     };
     window.addEventListener("paste", onPaste);
     const stop = (e: DragEvent) => e.preventDefault(); // never let a dropped file navigate the window
     window.addEventListener("dragover", stop); window.addEventListener("drop", stop);
+    pdfs.onUpdate = scheduleBase; pdfs.onError = onError;
     const unreg1 = registerEditor({ undo: () => api.current.undo(), redo: () => api.current.redo() });
     const unreg2 = registerPreFlush(() => api.current.finish());
     const unreg = () => { unreg1(); unreg2(); };
@@ -462,10 +491,12 @@ export default function InkCanvas({ initial, initialItems, media, view, onOp, on
         const p = poly[0], tol = 8 / z;
         const st = index.current.query({ minX: p.x - tol, minY: p.y - tol, maxX: p.x + tol, maxY: p.y + tol }).reverse().find((s) => strokeHit(s, p.x, p.y, tol));
         const it = st ? null : hitItem(items.current.values(), p.x, p.y);
-        setSelection(st ? [st] : [], it ? [it] : []);
+        const pg = st || it ? null : (hitItem(items.current.values(), p.x, p.y, "pdf") as PdfPageItem | null);
+        const group = pg ? [...items.current.values()].filter((i) => i.k === "pdf" && i.doc === pg.doc) : []; // tapping a page selects its whole document (move / scale / delete)
+        setSelection(st ? [st] : [], it ? [it] : group);
       } else if (poly.length > 2) {
         const picked = index.current.query(r).filter((s) => { let n = 0; for (const p of s.points) if (pointInPoly(p[0], p[1], poly)) n++; return n >= s.points.length / 2; });
-        const pickedItems = [...items.current.values()].filter((i) => { const b = itemBounds(i); return pointInPoly((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, poly); });
+        const pickedItems = [...items.current.values()].filter((i) => { if (i.k === "pdf") return false; const b = itemBounds(i); return pointInPoly((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, poly); });
         setSelection(picked, pickedItems);
       }
       scheduleLive();
@@ -498,15 +529,15 @@ export default function InkCanvas({ initial, initialItems, media, view, onOp, on
   const c0 = cam.current;
   return (
     <div className="ink-root">
-      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} />
-      <input ref={fileEl} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
-        onChange={(e) => { [...(e.target.files ?? [])].forEach((f) => insertImage(f)); e.target.value = ""; }} />
+      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={[...items.current.values()].some((i) => i.k === "pdf")} onExport={exportPdf} />
+      <input ref={fileEl} type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" multiple hidden
+        onChange={(e) => { [...(e.target.files ?? [])].forEach((f) => addFile(f)); e.target.value = ""; }} />
       <div className="ink-wrap" ref={wrap}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
           const l = local(e), w = toWorld(cam.current, l.x, l.y);
-          [...e.dataTransfer.files].forEach((f, n) => insertImage(f, { x: w.x + n * 24, y: w.y + n * 24 }));
+          [...e.dataTransfer.files].forEach((f, n) => addFile(f, { x: w.x + n * 24, y: w.y + n * 24 }));
         }}>
         <canvas ref={baseEl} />
         <canvas ref={liveEl} className="live" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
