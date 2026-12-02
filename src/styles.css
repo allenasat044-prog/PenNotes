@@ -59,3 +59,19 @@ button.primary{background:var(--acc);color:var(--accink);border-color:var(--acc)
 .audio-bar .clock{font-variant-numeric:tabular-nums;color:var(--mute)}.audio-bar .rec.on{border-color:#d92d20;color:#d92d20}
 .audio-bar .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#d92d20;margin-right:6px;animation:blink 1s infinite}@keyframes blink{50%{opacity:.25}}
 .toolbar .hint{color:var(--mute);font-size:.85rem;white-space:nowrap}
+
+.side h2.sec{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:14px 8px 4px}
+.fdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:baseline}
+.chips{display:inline-flex;flex-wrap:wrap;gap:4px}.chip{padding:1px 8px;border-radius:999px;font-size:.78rem;color:var(--mute);background:var(--bg);border:1px solid var(--line)}
+.side .chips.side-tags{display:flex;padding:0 8px}.side .chip{width:auto;text-align:left}.chip.on{background:var(--acc);color:var(--accink);border-color:var(--acc)}.chip small{opacity:.7}.chip.more{border-style:dashed}
+.search{min-width:260px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:inherit;font:inherit;user-select:text;-webkit-user-select:text}
+.bar select{padding:5px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:inherit;font:inherit}
+.vtitle{font-size:1.05rem}
+.card{position:relative}.cstar{position:absolute;top:6px;right:8px}
+.star{border:0;background:transparent;font-size:1.15rem;line-height:1;padding:2px 4px;color:var(--mute)}.star.on{color:#f0a500}
+.cmeta{display:flex;flex-direction:column;gap:4px;align-items:flex-start;font-size:.78rem;color:var(--mute)}
+.results{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-width:900px}
+.result{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);cursor:pointer}
+.result.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.r-title{font-weight:600}.r-path{font-weight:400;color:var(--mute);font-size:.85rem}.r-snip{color:var(--mute);margin:2px 0;overflow-wrap:anywhere}.r-meta{display:flex;gap:10px;align-items:center;font-size:.78rem;color:var(--mute)}
+mark{background:rgba(255,212,59,.55);color:inherit;border-radius:2px;padding:0 1px}

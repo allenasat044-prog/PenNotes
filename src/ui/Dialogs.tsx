@@ -4,14 +4,14 @@ import type React from "react";
 export interface Opt { value: string; label: string }
 type Req =
   | { kind: "text"; title: string; value: string; ok: string; res: (v: string | null) => void }
-  | { kind: "choice"; title: string; options: Opt[]; res: (v: string | null) => void }
+  | { kind: "choice"; title: string; options: Opt[]; ok: string; res: (v: string | null) => void }
   | { kind: "confirm"; title: string; body: string; ok: string; res: (v: boolean) => void };
 
 /** In-app dialogs. (Electron has no window.prompt, and these look the same on every platform.) */
 export function useDialogs() {
   const [req, setReq] = useState<Req | null>(null);
   const ask = (title: string, value = "", ok = "Save") => new Promise<string | null>((res) => setReq({ kind: "text", title, value, ok, res }));
-  const choose = (title: string, options: Opt[]) => new Promise<string | null>((res) => setReq({ kind: "choice", title, options, res }));
+  const choose = (title: string, options: Opt[], ok = "Move") => new Promise<string | null>((res) => setReq({ kind: "choice", title, options, ok, res }));
   const confirm = (title: string, body: string, ok = "OK") => new Promise<boolean>((res) => setReq({ kind: "confirm", title, body, ok, res }));
   const node = req && <DialogView req={req} done={(v) => { (req.res as (x: unknown) => void)(v); setReq(null); }} />;
   return { ask, choose, confirm, node };
@@ -36,7 +36,7 @@ function DialogView({ req, done }: { req: Req; done: (v: unknown) => void }) {
         {req.kind === "confirm" && <p>{req.body}</p>}
         <div className="row end">
           <button type="button" onClick={cancel}>Cancel</button>
-          <button className="primary" type="submit">{req.kind === "choice" ? "Move" : req.ok}</button>
+          <button className="primary" type="submit">{req.ok}</button>
         </div>
       </form>
     </dialog>

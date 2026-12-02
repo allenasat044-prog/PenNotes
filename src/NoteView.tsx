@@ -11,7 +11,8 @@ import { registerFlush, flushAll } from "./flushRegistry";
 // Back: flushAll() commits typed text, finishes any recording, then saves the journal
 const label: Record<SaveStatus, string> = { saved: "Saved", saving: "Saving…", unsaved: "Unsaved changes" };
 
-export default function NoteView({ vault, path, title, onClose }: { vault: Vault; path: string; title: string; onClose: () => void }) {
+export default function NoteView({ vault, path, title, onClose, onSaved }: { vault: Vault; path: string; title: string; onClose: () => void; onSaved?: (path: string) => void }) {
+  const savedRef = useRef(onSaved); savedRef.current = onSaved;
   const [info, setInfo] = useState<OpenInfo | null>(null);
   const [status, setStatus] = useState<SaveStatus>("saved");
   const [error, setError] = useState("");
@@ -30,7 +31,7 @@ export default function NoteView({ vault, path, title, onClose }: { vault: Vault
     sess.current = s;
     s.open().then((i) => alive && setInfo(i)).catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
     const unreg = registerFlush(() => s.flush().catch(() => {}));
-    return () => { alive = false; unreg(); s.close(); }; // flushes the journal and folds it into the snapshot
+    return () => { alive = false; unreg(); s.close().then(() => savedRef.current?.(path)); }; // after the final save: refresh this note in the search index // flushes the journal and folds it into the snapshot
   }, [vault, path]);
 
   return (

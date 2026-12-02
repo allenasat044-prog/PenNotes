@@ -35,6 +35,10 @@ export class FsaAdapter implements VaultAdapter {
     await w.write(data);
     await w.close();
   }
+  async stat(path: string) {
+    const [d, n] = split(path);
+    try { const f = await (await (await this.dir(d)).getFileHandle(n)).getFile(); return { size: f.size, mtimeMs: f.lastModified }; } catch { return null; }
+  }
   async readBytes(path: string) {
     const [d, n] = split(path);
     return new Uint8Array(await (await (await (await this.dir(d)).getFileHandle(n)).getFile()).arrayBuffer());

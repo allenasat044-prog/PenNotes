@@ -7,6 +7,7 @@ export class ElectronAdapter implements VaultAdapter {
   list = (dir: string) => this.fs.list(this.root, dir);
   read = (p: string) => this.fs.read(this.root, p);
   write = (p: string, data: string) => this.fs.write(this.root, p, data);
+  stat = (p: string) => this.fs.stat(this.root, p);
   readBytes = (p: string) => this.fs.readBytes(this.root, p);
   writeBytes = (p: string, data: Uint8Array) => this.fs.writeBytes(this.root, p, data);
   appendBytes = (p: string, data: Uint8Array) => this.fs.appendBytes(this.root, p, data);

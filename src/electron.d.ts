@@ -4,7 +4,7 @@ export interface PenApi {
   fs: {
     list(root: string, dir: string): Promise<DirEntry[]>; read(root: string, p: string): Promise<string>; write(root: string, p: string, data: string): Promise<void>;
     append(root: string, p: string, data: string): Promise<void>;
-    appendBytes(root: string, p: string, data: Uint8Array): Promise<void>; readBytes(root: string, p: string): Promise<Uint8Array>; writeBytes(root: string, p: string, data: Uint8Array): Promise<void>; exists(root: string, p: string): Promise<boolean>; mkdir(root: string, p: string): Promise<void>;
+    stat(root: string, p: string): Promise<{ size: number; mtimeMs: number } | null>; appendBytes(root: string, p: string, data: Uint8Array): Promise<void>; readBytes(root: string, p: string): Promise<Uint8Array>; writeBytes(root: string, p: string, data: Uint8Array): Promise<void>; exists(root: string, p: string): Promise<boolean>; mkdir(root: string, p: string): Promise<void>;
     remove(root: string, p: string): Promise<void>; move(root: string, a: string, b: string): Promise<void>;
   };
   ensureMic(): Promise<boolean>;

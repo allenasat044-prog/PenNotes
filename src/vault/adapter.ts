@@ -5,6 +5,8 @@ export interface VaultAdapter {
   read(path: string): Promise<string>;
   /** Must be atomic: a crash mid-write may never corrupt the existing file. */
   write(path: string, data: string): Promise<void>;
+  /** Size and modified time, or null if missing. Lets the library index skip notes that have not changed. */
+  stat(path: string): Promise<{ size: number; mtimeMs: number } | null>;
   /** Binary files (images in attachments/). writeBytes must be atomic like write. */
   readBytes(path: string): Promise<Uint8Array>;
   writeBytes(path: string, data: Uint8Array): Promise<void>;

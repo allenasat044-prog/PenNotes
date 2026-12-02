@@ -76,6 +76,7 @@ ipcMain.handle("mic:ensure", async () => {
   if (st === "not-determined") return systemPreferences.askForMediaAccess("microphone");
   return false; // denied/restricted: the renderer shows how to fix it
 });
+ipcMain.handle("fs:stat", async (_e, r, p) => { try { const s = await fs.stat(safe(r, p)); return { size: s.size, mtimeMs: s.mtimeMs }; } catch { return null; } });
 ipcMain.handle("fs:readBytes", (_e, r, p) => fs.readFile(safe(r, p))); // Buffer arrives in the renderer as Uint8Array
 ipcMain.handle("fs:writeBytes", async (_e, r, p, data) => {
   const file = safe(r, p);
@@ -149,6 +150,7 @@ function buildMenu() {
     { label: "File", submenu: [
       { label: "New Note", accelerator: "CmdOrCtrl+N", click: send("new-note") },
       { type: "separator" },
+      { label: "Find in Library…", accelerator: "CmdOrCtrl+K", click: send("find") },
       { label: "Change Notes Folder…", click: send("change-vault") },
       { label: "Show Notes Folder in Files", click: () => root && shell.openPath(root) },
       { type: "separator" },
