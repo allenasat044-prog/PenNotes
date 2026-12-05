@@ -44,6 +44,55 @@ function outlineOps(p: number[][]): PDFOperator[] {
   return ops;
 }
 
+interface Layer { out: PDFDocument; d: ExportDeps; strokes: Stroke[]; overlay: Item[]; embed(key: string, get: () => Promise<{ bytes: Uint8Array; kind: "png" | "jpg" }>): Promise<import("pdf-lib").PDFImage> }
+function makeLayer(out: PDFDocument, d: ExportDeps): Layer {
+  const embedded = new Map<string, import("pdf-lib").PDFImage>();
+  return {
+    out, d,
+    strokes: [...d.strokes].sort((a, b) => Number(b.tool === "highlighter") - Number(a.tool === "highlighter")), // highlighters under pens (stable)
+    overlay: d.items.filter((i) => i.k !== "pdf"),
+    async embed(key, get) {
+      let img = embedded.get(key);
+      if (!img) { const { bytes, kind } = await get(); img = kind === "png" ? await out.embedPng(bytes) : await out.embedJpg(bytes); embedded.set(key, img); }
+      return img;
+    },
+  };
+}
+
+/** Draw images, text and ink onto `target`, clipped to `view` (world rect), through the world->page matrix `m`. */
+async function drawLayer(L: Layer, target: PDFPage, m: M6, view: Rect) {
+  const { d, out } = L;
+  const ops: PDFOperator[] = [pushGraphicsState(), concatTransformationMatrix(...m), rectangle(view.minX, view.minY, view.maxX - view.minX, view.maxY - view.minY), clip(), endPath()];
+  for (const o of L.overlay) { // images and text (under the ink)
+    if (!intersects(itemBounds(o, d.measure), view)) continue;
+    const img = o.k === "image"
+      ? await L.embed(o.src, async () => { const b = await d.imageBytes((o as ImageItem).src); const k = sniffImage(b); return k === "png" || k === "jpg" ? { bytes: b, kind: k } : { bytes: await d.toPng(b), kind: "png" as const }; })
+      : await L.embed("text:" + o.id + ":" + (o as TextItem).text + ":" + (o as TextItem).size, async () => ({ bytes: await d.rasterizeText(o as TextItem), kind: "png" as const }));
+    const name = target.node.newXObject("Img", img.ref), b = itemBounds(o, d.measure);
+    ops.push(pushGraphicsState(), concatTransformationMatrix(b.maxX - b.minX, 0, 0, -(b.maxY - b.minY), b.minX, b.maxY), drawObject(name), popGraphicsState());
+  }
+  let hlName: ReturnType<typeof target.node.newExtGState> | null = null;
+  for (const st of L.strokes) { // ink
+    if (!intersects(strokeBounds(st), view)) continue;
+    const poly = outlineOps(strokeOutline(st, true));
+    if (!poly.length) continue;
+    ops.push(pushGraphicsState());
+    if (st.tool === "highlighter") { hlName ??= target.node.newExtGState("GSHL", out.context.obj({ Type: "ExtGState", ca: HL_ALPHA, CA: HL_ALPHA })); ops.push(setGraphicsState(hlName)); }
+    ops.push(setFillingRgbColor(...rgb(st.color)), ...poly, popGraphicsState());
+  }
+  ops.push(popGraphicsState());
+  target.pushOperators(...ops);
+}
+
+/** A note WITHOUT imported PDF pages: everything inside `rect` on one page (1 world unit = 1 pt, scaled down only if the page would exceed the PDF size limit). Ink stays vector. */
+export async function exportNotePdf(d: ExportDeps, rect: Rect): Promise<Uint8Array> {
+  const out = await PDFDocument.create();
+  const w = rect.maxX - rect.minX, h = rect.maxY - rect.minY, s = Math.min(1, 14000 / Math.max(w, h));
+  const page = out.addPage([w * s, h * s]);
+  await drawLayer(makeLayer(out, d), page, [s, 0, 0, -s, -rect.minX * s, h * s + rect.minY * s], rect);
+  return out.save();
+}
+
 /** The note's PDF pages, each with its ink, images and text drawn on top. Ink stays vector. */
 export async function exportAnnotatedPdf(d: ExportDeps): Promise<Uint8Array> {
   const pages = d.items.filter((i): i is PdfPageItem => i.k === "pdf");
@@ -63,48 +112,15 @@ export async function exportAnnotatedPdf(d: ExportDeps): Promise<Uint8Array> {
     wanted.forEach((n, k) => copied.set(`${src}#${n}`, cp[k]));
   }
 
-  const strokes = [...d.strokes].sort((a, b) => Number(b.tool === "highlighter") - Number(a.tool === "highlighter")); // highlighters under pens (stable)
-  const overlay = d.items.filter((i) => i.k !== "pdf");
-  const embedded = new Map<string, import("pdf-lib").PDFImage>();
-  const embed = async (key: string, get: () => Promise<{ bytes: Uint8Array; kind: "png" | "jpg" }>) => {
-    let img = embedded.get(key);
-    if (!img) { const { bytes, kind } = await get(); img = kind === "png" ? await out.embedPng(bytes) : await out.embedJpg(bytes); embedded.set(key, img); }
-    return img;
-  };
-
+  const L = makeLayer(out, d);
   for (const it of pages) {
     const page: PDFPage = copied.get(`${it.src}#${it.page}`)!;
     // a page that appears twice in the note needs its own copy
     const target = out.getPages().includes(page) ? out.addPage(await cloneOf(out, sources.get(it.src)!, it.page)) : out.addPage(page);
     const box = target.getCropBox(), rot = target.getRotation().angle;
     const rotated = Math.round(rot / 90) % 2 !== 0;
-    const s = (rotated ? box.height : box.width) / it.w;
-    const m = pageMatrix(rot, box.width, box.height, box.x, box.y, it.x, it.y, s);
-    const view: Rect = { minX: it.x, minY: it.y, maxX: it.x + it.w, maxY: it.y + it.h };
-
-    const ops: PDFOperator[] = [pushGraphicsState(), concatTransformationMatrix(...m), rectangle(it.x, it.y, it.w, it.h), clip(), endPath()];
-    // images and text (under the ink)
-    for (const o of overlay) {
-      if (!intersects(itemBounds(o, d.measure), view)) continue;
-      const img = o.k === "image"
-        ? await embed(o.src, async () => { const b = await d.imageBytes((o as ImageItem).src); const k = sniffImage(b); return k === "png" || k === "jpg" ? { bytes: b, kind: k } : { bytes: await d.toPng(b), kind: "png" as const }; })
-        : await embed("text:" + o.id + ":" + (o as TextItem).text + ":" + (o as TextItem).size, async () => ({ bytes: await d.rasterizeText(o as TextItem), kind: "png" as const }));
-      const name = target.node.newXObject("Img", img.ref), b = itemBounds(o, d.measure);
-      ops.push(pushGraphicsState(), concatTransformationMatrix(b.maxX - b.minX, 0, 0, -(b.maxY - b.minY), b.minX, b.maxY), drawObject(name), popGraphicsState());
-    }
-    // ink
-    let hlName: ReturnType<typeof target.node.newExtGState> | null = null;
-    for (const st of strokes) {
-      if (!intersects(strokeBounds(st), view)) continue;
-      const poly = outlineOps(strokeOutline(st, true));
-      if (!poly.length) continue;
-      const hl = st.tool === "highlighter";
-      ops.push(pushGraphicsState());
-      if (hl) { hlName ??= target.node.newExtGState("GSHL", out.context.obj({ Type: "ExtGState", ca: HL_ALPHA, CA: HL_ALPHA })); ops.push(setGraphicsState(hlName)); }
-      ops.push(setFillingRgbColor(...rgb(st.color)), ...poly, popGraphicsState());
-    }
-    ops.push(popGraphicsState());
-    target.pushOperators(...ops);
+    const sc = (rotated ? box.height : box.width) / it.w;
+    await drawLayer(L, target, pageMatrix(rot, box.width, box.height, box.x, box.y, it.x, it.y, sc), { minX: it.x, minY: it.y, maxX: it.x + it.w, maxY: it.y + it.h });
   }
   return out.save();
 }

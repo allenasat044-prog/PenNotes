@@ -1,7 +1,7 @@
 // Run: npx tsx scripts/test-library.ts
 import type { VaultAdapter } from "../src/vault/adapter";
 import type { DirEntry } from "../src/vault/types";
-import { LibraryIndex, readSummary, type NoteMeta } from "../src/vault/library";
+import { LibraryIndex, readSummary, findOrphans, type NoteMeta } from "../src/vault/library";
 import { search, norm } from "../src/vault/search";
 
 class Mem implements VaultAdapter {
@@ -77,5 +77,26 @@ const M = (o: Partial<NoteMeta> & { path: string; title: string }): NoteMeta => 
   ok(lib3.notes.get("Archive/Sets.note.json")?.tags.join() === "keepme" && !lib3.notes.has("Math/Sets.note.json"), "a note moved outside the app is recognised by its id and keeps its tags");
   fs.files.delete("A.note.json"); await lib3.sync(["Archive/Sets.note.json"]); ok(lib3.notes.size === 1, "notes deleted outside the app disappear from the index");
   await lib3.refreshPath("Archive/Sets.note.json"); ok(lib3.notes.get("Archive/Sets.note.json")!.text.includes("complement"), "refreshPath re-reads one note");
+}
+// ---- attachment references + orphans ----
+{
+  const fs = new Mem();
+  fs.files.set("R.note.json", JSON.stringify({ version: 2, id: "r", createdAt: 1, updatedAt: 1, seq: 1, pages: [{ id: "p", strokes: [], items: [
+    { id: "i1", k: "image", x: 0, y: 0, w: 10, h: 10, src: "attachments/img1.png" }, { id: "i2", k: "image", x: 0, y: 0, w: 10, h: 10, src: "attachments/img2.png" },
+    { id: "p1", k: "pdf", x: 0, y: 0, w: 10, h: 10, src: "attachments/doc.pdf", page: 1, doc: "d" }, { id: "t1", k: "text", x: 0, y: 0, w: 5, text: "hi", size: 20, color: "#000" }],
+    recordings: [{ id: "a", src: "attachments/rec-a.webm", startedAt: 1, durationMs: 5 }, { id: "b", src: "attachments/rec-b.webm", startedAt: 1, durationMs: 5 }] }] }));
+  fs.files.set("R.note.journal", [
+    { q: 2, ir: ["i2"], rr: ["b"] }, { q: 3, ia: [{ id: "i3", k: "image", x: 0, y: 0, w: 1, h: 1, src: "attachments/img3.png" }], ra: [{ id: "c", src: "attachments/rec-c.webm", startedAt: 1, durationMs: 0, open: true }] },
+  ].map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const s = await readSummary(fs, "R.note.json");
+  ok(s && [...s.refs].sort().join() === "attachments/doc.pdf,attachments/img1.png,attachments/img3.png,attachments/rec-a.webm,attachments/rec-c.webm", "refs = images, PDFs and recordings used by the note (journal adds/removes applied; removed img2 and rec-b are not referenced)");
+  const used = new Set(s!.refs);
+  const orphans = findOrphans(used, ["img1.png", "img2.png", "img3.png", "doc.pdf", "rec-a.webm", "rec-b.webm", "rec-c.webm", "old.pdf", "x.png.99.tmp"]);
+  ok(orphans.join() === "img2.png,rec-b.webm,old.pdf", "findOrphans lists only unreferenced files (never .tmp files, never referenced ones)");
+  const lib = new LibraryIndex(fs); await lib.load(); fs.files.set("bad.note.json", "{oops"); await lib.sync(["R.note.json", "bad.note.json"]);
+  ok(lib.unreadable.has("bad.note.json") && !lib.unreadable.has("R.note.json") && lib.notes.get("R.note.json")!.refs!.length === 5, "an unreadable note is reported (cleanup must refuse to run) and refs are stored in the index");
+  await lib.flush(); const old = JSON.parse(fs.files.get(".pennotes/index.json")!); delete old.notes[0].refs; fs.files.set(".pennotes/index.json", JSON.stringify(old));
+  const lib2 = new LibraryIndex(fs); await lib2.load(); fs.reads = 0; await lib2.sync(["R.note.json"]);
+  ok(fs.reads >= 1 && lib2.notes.get("R.note.json")!.refs!.length === 5, "an index written before this stage (no refs) is re-read once automatically");
 }
 console.log(fails ? `\n${fails} FAILED` : "\nALL PASSED"); process.exit(fails ? 1 : 0);

@@ -6,6 +6,7 @@ import AudioBar from "./AudioBar";
 import { nearestPointTime, offsetMs, recordingAt, type Replay } from "./replay";
 import type { PdfStore } from "../vault/pdf";
 import { browserDeps, saveFile } from "../export/browserDeps";
+import { contentBounds, pngScale, renderPng } from "../export/pngExport";
 import type { Op } from "../vault/noteStore";
 import type { MediaStore } from "../vault/media";
 import { applyCamera, clampZoom, clear, fitCamera, paintBase, paintStroke, toWorld, type Camera } from "./render";
@@ -25,7 +26,7 @@ type Drag = { id: number; kind: "move" | "scale"; start: Pt; ax: number; ay: num
 
 /** Input model: pen & mouse use the active tool. Fingers pan (1) / pinch-zoom (2), ignored while a pen is near.
  *  Space+drag or middle mouse pans. Wheel pans; Ctrl/Cmd+wheel zooms. Pen eraser end = eraser. */
-export default function InkCanvas({ initial, initialItems, recordings, audio, media, pdfs, exportName, view, onOp, onRec, onView, onError, onNotice }: { initial: Stroke[]; initialItems: Item[]; recordings: Recording[]; audio: AudioService; media: MediaStore; pdfs: PdfStore; exportName: string; view?: View; onOp: (op: Op) => void; onRec: (c: { add?: Recording[]; remove?: string[] }) => void; onView: (v: View) => void; onError: (m: string) => void; onNotice: (m: string) => void }) {
+export default function InkCanvas({ initial, initialItems, recordings, audio, media, pdfs, exportName, choose, view, onOp, onRec, onView, onError, onNotice }: { initial: Stroke[]; initialItems: Item[]; recordings: Recording[]; audio: AudioService; media: MediaStore; pdfs: PdfStore; exportName: string; choose: (title: string, options: { value: string; label: string }[], ok?: string) => Promise<string | null>; view?: View; onOp: (op: Op) => void; onRec: (c: { add?: Recording[]; remove?: string[] }) => void; onView: (v: View) => void; onError: (m: string) => void; onNotice: (m: string) => void }) {
   const wrap = useRef<HTMLDivElement>(null);
   const baseEl = useRef<HTMLCanvasElement>(null);
   const liveEl = useRef<HTMLCanvasElement>(null);
@@ -267,12 +268,32 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     } catch (e) { onError(e instanceof Error ? e.message : String(e)); }
   };
   const addFile = (f: File, at?: Pt) => (f.type === "application/pdf" || /\.pdf$/i.test(f.name) ? insertPdf(f, at) : insertImage(f, at));
-  const exportPdf = async () => {
+  /** Export… : PNG (whole note or what is on screen) or PDF. Everything the screen shows is included, ink stays sharp. */
+  const doExport = async () => {
+    if (editRef.current) finishEdit();
+    const all = [...items.current.values()], hasPdf = all.some((i) => i.k === "pdf");
+    const rect = contentBounds(index.current, all);
+    if (!rect) return onNotice("Nothing to export yet: write or insert something first.");
+    const kind = await choose("Export this note as…", [
+      { value: "png-all", label: "PNG image: the whole note" },
+      { value: "png-view", label: "PNG image: what's on screen now" },
+      hasPdf ? { value: "pdf-pages", label: "PDF: the imported pages with your writing on top" } : { value: "pdf-all", label: "PDF: the whole note on one page" },
+    ], "Export");
+    if (!kind) return;
     try {
-      onNotice("Preparing PDF…");
-      const { exportAnnotatedPdf } = await import("../export/pdfExport"); // pdf-lib is only loaded when exporting
-      const bytes = await exportAnnotatedPdf({ strokes: index.current.list(), items: [...items.current.values()], pdfBytes: (s) => pdfs.bytesOf(s), imageBytes: (s) => media.bytesOf(s), ...browserDeps });
-      const where = await saveFile(`${exportName} (annotated).pdf`, bytes);
+      onNotice("Preparing…");
+      let bytes: Uint8Array, name: string;
+      if (kind.startsWith("png")) {
+        const c = cam.current, r = kind === "png-view" ? { minX: c.x, minY: c.y, maxX: c.x + size.current.w / c.zoom, maxY: c.y + size.current.h / c.zoom } : rect;
+        bytes = await renderPng({ index: index.current, items: all, rect: r, scale: pngScale(r, kind === "png-view" ? Math.max(c.zoom * 2, 0.05) : 2), image: (s) => media.get(s), pdfPage: (it, px) => pdfs.renderPage(it, px) });
+        name = `${exportName}.png`;
+      } else {
+        const { exportAnnotatedPdf, exportNotePdf } = await import("../export/pdfExport"); // pdf-lib is only loaded when exporting
+        const deps = { strokes: index.current.list(), items: all, pdfBytes: (s: string) => pdfs.bytesOf(s), imageBytes: (s: string) => media.bytesOf(s), ...browserDeps };
+        bytes = kind === "pdf-pages" ? await exportAnnotatedPdf(deps) : await exportNotePdf(deps, rect);
+        name = kind === "pdf-pages" ? `${exportName} (annotated).pdf` : `${exportName}.pdf`;
+      }
+      const where = await saveFile(name, bytes);
       onNotice(where ? `Saved ${where}` : "");
     } catch (e) { onNotice(""); onError(e instanceof Error ? e.message : String(e)); }
   };
@@ -561,7 +582,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   return (
     <div className="ink-root">
       <AudioBar recs={recs} audio={audio} onStart={startRecording} onStop={stopRecording} onDelete={removeRec} onError={onError} />
-      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={[...items.current.values()].some((i) => i.k === "pdf")} onExport={exportPdf} />
+      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} />
       <input ref={fileEl} type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" multiple hidden
         onChange={(e) => { [...(e.target.files ?? [])].forEach((f) => addFile(f)); e.target.value = ""; }} />
       <div className="ink-wrap" ref={wrap}

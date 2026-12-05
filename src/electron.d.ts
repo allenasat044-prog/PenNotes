@@ -8,6 +8,11 @@ export interface PenApi {
     remove(root: string, p: string): Promise<void>; move(root: string, a: string, b: string): Promise<void>;
   };
   ensureMic(): Promise<boolean>;
+  backup: {
+    create(): Promise<{ path: string; files: number; skipped: number; bytes: number; size: number } | null>;
+    restore(): Promise<{ root: string; name: string } | null>;
+    onProgress(cb: (p: { phase: "backup" | "restore"; done: number; total: number; bytes: number }) => void): () => void;
+  };
   saveFile(name: string, bytes: Uint8Array): Promise<string | null>;
   onMenu(cb: (cmd: string) => void): () => void;
   flushed(): void;

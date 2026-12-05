@@ -80,11 +80,11 @@ const GRID = 32, LOD_ZOOM = 0.35, MIN_PX = 0.7;
 export interface PaintStats { drawn: number; total: number; candidates: number }
 
 /** Full redraw of what is visible: dot grid + strokes found through the spatial index. */
-export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: Camera, dpr: number, hidden?: Set<Stroke> | null, layer?: ItemLayer, replay?: Replay | null): PaintStats {
+export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: Camera, dpr: number, hidden?: Set<Stroke> | null, layer?: ItemLayer, replay?: Replay | null, opts?: { grid?: boolean; lod?: boolean }): PaintStats {
   clear(ctx);
   applyCamera(ctx, c, dpr);
   const vw = ctx.canvas.width / dpr / c.zoom, vh = ctx.canvas.height / dpr / c.zoom;
-  if (GRID * c.zoom >= 10) {
+  if (opts?.grid !== false && GRID * c.zoom >= 10) {
     ctx.fillStyle = "rgba(120,135,150,.4)";
     const r = 1.5 / c.zoom;
     for (let x = Math.floor(c.x / GRID) * GRID; x < c.x + vw; x += GRID)
@@ -92,7 +92,7 @@ export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: 
   }
   if (layer) paintItems(ctx, layer, { minX: c.x, minY: c.y, maxX: c.x + vw, maxY: c.y + vh }); // images/text sit under ink
   const visible = index.query({ minX: c.x, minY: c.y, maxX: c.x + vw, maxY: c.y + vh });
-  const lod = c.zoom < LOD_ZOOM;
+  const lod = opts?.lod === false ? false : c.zoom < LOD_ZOOM;
   if (lod) { ctx.lineCap = "round"; ctx.lineJoin = "round"; }
   let drawn = 0;
   for (const pass of [0, 1]) { // pass 0: highlighters (under), pass 1: pens

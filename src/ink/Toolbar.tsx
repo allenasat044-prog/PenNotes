@@ -79,7 +79,7 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
       {s.tool === "listen" && <span className="hint">Tap your writing to hear what was said when you wrote it</span>}
       {s.tool === "lasso" && <button disabled={!selCount} onClick={del}>Delete{selCount ? ` (${selCount})` : ""}</button>}
       <span className="grow" />
-      {hasPdf && <button onClick={onExport} title="Save the PDF pages with your ink, text and images on top">Export PDF</button>}
+      <button onClick={onExport} title="Save this note as a PNG image or a PDF">Export…</button>
       <button onClick={onImage} title="Insert an image or a PDF (or paste / drag one in)">Insert…</button>
       <button disabled={!canUndo} onClick={undo} title="Undo (Ctrl/Cmd+Z)">Undo</button>
       <button disabled={!canRedo} onClick={redo} title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>

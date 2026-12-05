@@ -24,7 +24,8 @@ export const browserDeps = {
 export async function saveFile(name: string, bytes: Uint8Array): Promise<string | null> {
   if (window.pen) return window.pen.saveFile(name, bytes);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: "application/pdf" }));
+  const ext = name.split(".").pop()?.toLowerCase();
+  a.href = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: ext === "png" ? "image/png" : ext === "zip" ? "application/zip" : "application/pdf" }));
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
   return name;

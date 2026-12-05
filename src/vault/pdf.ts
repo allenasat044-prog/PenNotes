@@ -81,19 +81,25 @@ export class PdfStore {
       job().finally(() => { this.running--; this.pump(); });
     }
   }
-  private async render(item: PdfPageItem, px: number, key: string) {
+  /** Render one page right now at `px` wide (for export). The caller owns, and must close(), the bitmap. */
+  async renderPage(item: PdfPageItem, px: number): Promise<ImageBitmap> { return this.drawPage(item, Math.min(Math.max(px, MIN_PX), 4096)); }
+  private async drawPage(item: PdfPageItem, px: number): Promise<ImageBitmap> {
     const doc = await this.doc(item.src), page = await doc.getPage(item.page);
     const scale = px / page.getViewport({ scale: 1 }).width, vp = page.getViewport({ scale });
     const cv = document.createElement("canvas");
     cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
     await page.render({ canvas: cv, canvasContext: cv.getContext("2d")!, viewport: vp, background: "rgb(255,255,255)" }).promise;
     const bmp = await createImageBitmap(cv);
+    page.cleanup();
+    return bmp;
+  }
+  private async render(item: PdfPageItem, px: number, key: string) {
+    const bmp = await this.drawPage(item, px);
     const old = this.cache.get(key);
     if (old) { this.total -= old.bytes; old.bmp.close(); }
     const bytes = bmp.width * bmp.height * 4;
     this.cache.set(key, { bmp, px, used: ++this.tick, bytes });
     this.total += bytes;
-    page.cleanup();
     while (this.total > BUDGET && this.cache.size > 1) { // evict least recently drawn
       let k = "", u = Infinity;
       for (const [kk, v] of this.cache) if (kk !== key && v.used < u) { u = v.used; k = kk; }

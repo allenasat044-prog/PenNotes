@@ -1,6 +1,6 @@
 // Run: npx tsx scripts/test-pdf.ts
 import { PDFDocument, PDFName, PDFRawStream, PDFArray, decodePDFRawStream, degrees, rgb } from "pdf-lib";
-import { exportAnnotatedPdf, pageMatrix, applyM } from "../src/export/pdfExport";
+import { exportAnnotatedPdf, exportNotePdf, pageMatrix, applyM } from "../src/export/pdfExport";
 import type { Item, PdfPageItem, Stroke, StrokePoint, TextItem } from "../src/vault/types";
 
 let fails = 0; const ok = (c: boolean, m: string) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
@@ -69,4 +69,18 @@ const dup = await exportAnnotatedPdf({ ...deps, strokes: [pen], items: [pageItem
 ok((await PDFDocument.load(dup)).getPageCount() === 2, "the same source page placed twice exports as two pages");
 let err = ""; try { await exportAnnotatedPdf({ ...deps, strokes: [], items: [] }); } catch (e) { err = (e as Error).message; }
 ok(/no PDF pages/.test(err), "exporting a note without PDF pages gives a clear message");
+// ---- whole-note PDF (no imported pages) ----
+{
+  const rect = { minX: -40, minY: 160, maxX: 560, maxY: 460 };                       // 600 x 300 world units
+  const note = await exportNotePdf({ ...deps, strokes: [pen, hl, off], items: [txt, { id: "i1", k: "image", x: 300, y: 250, w: 100, h: 50, src: "attachments/x.png" }] }, rect);
+  const nd = await PDFDocument.load(note);
+  ok(nd.getPageCount() === 1 && Math.round(nd.getPage(0).getWidth()) === 600 && Math.round(nd.getPage(0).getHeight()) === 300, "whole-note PDF: one page, 1 world unit = 1 pt (600 x 300)");
+  const ns = stream(nd, 0);
+  ok(/0\.85\d* 0\.17\d* 0\.12\d* rg/.test(ns) && /\/GSHL[-\d]* gs/.test(ns) && /Do\b/.test(ns), "it contains the pen ink, the highlighter transparency, and the image/text XObjects");
+  ok(/^1 0 0 -1 40 460 cm|\n1 0 0 -1 40 460 cm/.test(ns), "world -> page matrix is [1 0 0 -1 40 460] (y flipped, origin at the rectangle's corner)");
+  const huge = await exportNotePdf({ ...deps, strokes: [pen], items: [] }, { minX: 0, minY: 0, maxX: 56000, maxY: 28000 });
+  const hd = await PDFDocument.load(huge); ok(Math.round(hd.getPage(0).getWidth()) === 14000 && Math.round(hd.getPage(0).getHeight()) === 7000, "a huge canvas is scaled to fit the PDF size limit (56000 -> 14000 pt, aspect kept)");
+  const empty = await exportNotePdf({ ...deps, strokes: [], items: [] }, { minX: 0, minY: 0, maxX: 200, maxY: 100 });
+  ok((await PDFDocument.load(empty)).getPageCount() === 1, "an empty rectangle still gives a valid one-page PDF");
+}
 console.log(fails ? `\n${fails} FAILED` : "\nALL PASSED"); process.exit(fails ? 1 : 0);

@@ -5,32 +5,43 @@ import { NOTE_EXT, journalPath } from "./paths";
 const INDEX = ".pennotes/index.json"; // hidden (the tree skips dot-names); rebuilt from the notes if lost, except tags/favorites/colours
 const MAX_TEXT = 100_000;
 
-export interface NoteMeta { id: string; path: string; title: string; tags: string[]; favorite: boolean; updatedAt: number; text: string; sig: string }
+export interface NoteMeta { id: string; path: string; title: string; tags: string[]; favorite: boolean; updatedAt: number; text: string; sig: string; refs?: string[] }
 export interface FolderMeta { color?: string }
 interface IndexFile { version: 1; notes: NoteMeta[]; folders: Record<string, FolderMeta> }
 
 const titleOf = (p: string) => p.slice(p.lastIndexOf("/") + 1, -NOTE_EXT.length);
 const yieldUI = () => new Promise<void>((r) => setTimeout(r, 0));
 
-/** The note's id and all of its typed text (snapshot + un-compacted journal). Strokes are not decoded. */
-export async function readSummary(fs: VaultAdapter, path: string): Promise<{ id: string; text: string } | null> {
+/** Attachment files in `attachments/` that no note refers to (the leftovers of deleted images, PDFs, recordings and notes). */
+export function findOrphans(used: Set<string>, files: string[]): string[] {
+  return files.filter((f) => !f.endsWith(".tmp") && !used.has("attachments/" + f));
+}
+
+/** The note's id, all of its typed text and every attachment it uses (snapshot + un-compacted journal). Strokes are not decoded. */
+export async function readSummary(fs: VaultAdapter, path: string): Promise<{ id: string; text: string; refs: string[] } | null> {
   try {
     const raw = JSON.parse(await fs.read(path));
     const items = new Map<string, Item>();
+    const recs = new Map<string, string>(); // recording id -> file
     for (const it of raw.pages?.[0]?.items ?? []) items.set(it.id, it);
+    for (const r of raw.pages?.[0]?.recordings ?? []) recs.set(r.id, r.src);
     const jp = journalPath(path);
     if (await fs.exists(jp)) {
       for (const ln of (await fs.read(jp)).split("\n")) {
         if (!ln) continue;
-        let j: { q?: number; ia?: Item[]; ir?: string[] };
+        let j: { q?: number; ia?: Item[]; ir?: string[]; ra?: { id: string; src: string }[]; rr?: string[] };
         try { j = JSON.parse(ln); } catch { break; } // torn tail
         if (typeof j.q !== "number" || j.q <= (raw.seq ?? 0)) continue;
         for (const id of j.ir ?? []) items.delete(id);
         for (const it of j.ia ?? []) items.set(it.id, it);
+        for (const id of j.rr ?? []) recs.delete(id);
+        for (const r of j.ra ?? []) recs.set(r.id, r.src);
       }
     }
     const text = [...items.values()].filter((i) => i.k === "text").map((i) => (i as { text: string }).text).join("\n").slice(0, MAX_TEXT);
-    return typeof raw.id === "string" ? { id: raw.id, text } : null;
+    const refs = new Set<string>(recs.values());
+    for (const i of items.values()) if (i.k === "image" || i.k === "pdf") refs.add(i.src);
+    return typeof raw.id === "string" ? { id: raw.id, text, refs: [...refs] } : null;
   } catch { return null; }
 }
 
@@ -39,6 +50,7 @@ export class LibraryIndex {
   notes = new Map<string, NoteMeta>(); // by path
   folders: Record<string, FolderMeta> = {};
   syncing: { done: number; total: number } | null = null;
+  unreadable = new Set<string>(); // notes whose content could not be read in the last sync (cleanup refuses to run while any exist)
   private subs = new Set<() => void>();
   private timer?: ReturnType<typeof setTimeout>;
   private dirty = false;
@@ -50,7 +62,7 @@ export class LibraryIndex {
   async load() {
     try {
       const j = JSON.parse(await this.fs.read(INDEX)) as IndexFile;
-      if (j.version === 1) { for (const n of j.notes) this.notes.set(n.path, n); this.folders = j.folders ?? {}; }
+      if (j.version === 1) { for (const n of j.notes) { if (!n.refs) n.sig = ""; this.notes.set(n.path, n); } this.folders = j.folders ?? {}; } // older index without refs: re-read once
     } catch { /* first run or unreadable: rebuilt by sync() */ }
     this.emit();
   }
@@ -71,14 +83,16 @@ export class LibraryIndex {
     const { sig, at } = await this.sig(path);
     if (!force && prev && prev.sig === sig) return false;
     const sum = await readSummary(this.fs, path);
-    if (!sum) return false;
-    this.notes.set(path, { id: sum.id, path, title: titleOf(path), tags: prev?.tags ?? [], favorite: prev?.favorite ?? false, updatedAt: at, text: sum.text, sig });
+    if (!sum) { this.unreadable.add(path); return false; }
+    this.unreadable.delete(path);
+    this.notes.set(path, { id: sum.id, path, title: titleOf(path), tags: prev?.tags ?? [], favorite: prev?.favorite ?? false, updatedAt: at, text: sum.text, sig, refs: sum.refs });
     return true;
   }
 
   /** Bring the index in line with the notes on disk (incremental: unchanged notes are skipped by size+mtime). */
   async sync(paths: string[]) {
     const current = new Set(paths);
+    this.unreadable.clear();
     const orphans = [...this.notes.values()].filter((n) => !current.has(n.path)); // moved/deleted outside the app?
     const byId = new Map(orphans.map((n) => [n.id, n]));
     this.syncing = { done: 0, total: paths.length }; this.emit();

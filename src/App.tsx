@@ -3,7 +3,8 @@ import { NOTE_EXT, Vault } from "./vault/vault";
 import { FsaAdapter } from "./vault/fsaAdapter";
 import { ElectronAdapter } from "./vault/electronAdapter";
 import { loadHandle, saveHandle } from "./vault/handleStore";
-import { LibraryIndex, type NoteMeta } from "./vault/library";
+import { LibraryIndex, findOrphans, type NoteMeta } from "./vault/library";
+import { NoteSession } from "./vault/noteStore";
 import { search } from "./vault/search";
 import type { TreeNode } from "./vault/types";
 import NoteView from "./NoteView";
@@ -12,6 +13,7 @@ import { COLORS, Segs, Star, TagChips, dirOf, timeAgo } from "./ui/LibraryView";
 import { flushAll, runEditor } from "./flushRegistry";
 
 const webSupported = "showDirectoryPicker" in window;
+const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e7 ? 2 : 1)} MB`;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 
 type View = { k: "folder" } | { k: "all" } | { k: "fav" } | { k: "tag"; tag: string };
@@ -56,6 +58,7 @@ export default function App() {
   const [dir, setDir] = useState("");
   const [open, setOpen] = useState<TreeNode | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [lib, setLib] = useState<LibraryIndex | null>(null);
   const [, setVer] = useState(0);
   const [view, setView] = useState<View>({ k: "folder" });
@@ -65,6 +68,8 @@ export default function App() {
   const dlg = useDialogs();
   const searchEl = useRef<HTMLInputElement>(null);
   const libRef = useRef<LibraryIndex | null>(null); libRef.current = lib;
+  const opRef = useRef(false); // a backup/restore is running: progress messages may still arrive just AFTER the final result, so ignore them once it is over
+  const finish = (m: string) => { opRef.current = false; setNotice(m); };
   const openRef = useRef<TreeNode | null>(null); openRef.current = open;
 
   useEffect(() => lib?.subscribe(() => setVer((n) => n + 1)), [lib]);
@@ -103,6 +108,49 @@ export default function App() {
     if (!vault) return;
     run(async () => { const p = await vault.createNote(dir); await lib?.refreshPath(p); openNote(p); });
   };
+  /** Whole-vault operations must not race with a note that is still saving: close the open note and wait for its final save. */
+  const quiet = async () => {
+    if (openRef.current) { await flushAll(); setOpen(null); await new Promise((r) => setTimeout(r, 80)); }
+    await NoteSession.settleAll();
+    await libRef.current?.flush();
+  };
+  const backup = async () => {
+    if (!window.pen) return setError("Backups are available in the desktop app.");
+    try {
+      setError(""); await quiet(); opRef.current = true; setNotice("Backing up…");
+      const r = await window.pen.backup.create();
+      finish(r ? `Backup saved to ${r.path} (${r.files} files, ${mb(r.size)}). Copy it to another computer and use “Restore from backup…”.` : "");
+    } catch (e) { finish(""); setError(msg(e)); }
+  };
+  const restore = async () => {
+    if (!window.pen) return setError("Restoring is available in the desktop app.");
+    try {
+      setError(""); await quiet(); opRef.current = true; setNotice("Choose a backup, then an empty folder…");
+      const info = await window.pen.backup.restore();
+      if (!info) return finish("");
+      await mountNative(info);
+      finish(`Restored. Now showing the vault in ${info.root}.`);
+    } catch (e) { finish(""); setError(msg(e)); }
+  };
+  /** Delete files in attachments/ that no note uses any more (left behind by deleted images, PDFs, recordings and notes). */
+  const cleanup = async () => {
+    if (!vault || !lib) return;
+    try {
+      setError(""); await quiet(); setNotice("Checking which files are in use…");
+      await lib.sync(notePaths(await vault.tree()));
+      if (lib.unreadable.size) { setNotice(""); return setError(`${lib.unreadable.size} note${lib.unreadable.size > 1 ? "s" : ""} couldn't be read, so nothing was deleted to be safe: ${[...lib.unreadable].slice(0, 3).join(", ")}`); }
+      const used = new Set<string>();
+      for (const n of lib.notes.values()) for (const r of n.refs ?? []) used.add(r);
+      const files = (await vault.fs.list("attachments").catch(() => [])).filter((e) => e.kind === "file").map((e) => e.name);
+      const orphans = findOrphans(used, files);
+      if (!orphans.length) return setNotice(`No unused files: all ${files.length} attachment${files.length === 1 ? "" : "s"} are in use.`);
+      let total = 0;
+      for (const f of orphans) total += (await vault.fs.stat("attachments/" + f))?.size ?? 0;
+      if (!(await dlg.confirm(`Delete ${orphans.length} unused file${orphans.length > 1 ? "s" : ""}?`, `They take ${mb(total)} and no note uses them (leftovers of deleted images, PDFs and recordings). This can't be undone.`, "Delete files"))) return setNotice("");
+      for (const f of orphans) await vault.fs.remove("attachments/" + f);
+      setNotice(`Deleted ${orphans.length} unused file${orphans.length > 1 ? "s" : ""} and freed ${mb(total)}.`);
+    } catch (e) { setNotice(""); setError(msg(e)); }
+  };
   const focusSearch = () => { searchEl.current?.focus(); searchEl.current?.select(); };
 
   useEffect(() => {
@@ -110,6 +158,7 @@ export default function App() {
     else loadHandle().then(setSaved).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => window.pen?.backup.onProgress((p) => opRef.current && setNotice(`${p.phase === "backup" ? "Backing up" : "Restoring"}… ${p.done}${p.total ? ` of ${p.total}` : ""} files (${mb(p.bytes)})`)), []);
   // main process asks us to save before the window closes
   useEffect(() => window.pen?.onMenu(async (cmd) => { if (cmd === "flush") { await flushAll(); await libRef.current?.flush(); window.pen!.flushed(); } }), []);
   useEffect(() => window.pen?.onMenu((cmd) => {
@@ -119,6 +168,8 @@ export default function App() {
     }
     if (cmd === "new-note") newNote();
     if (cmd === "change-vault") changeVault().catch((e) => setError(msg(e)));
+    if (cmd === "backup") backup();
+    if (cmd === "restore") restore();
     if (cmd === "find") { if (openRef.current) flushAll().finally(() => { setOpen(null); setTimeout(focusSearch, 60); }); else focusSearch(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [vault, dir, lib]);
@@ -219,12 +270,15 @@ export default function App() {
         </div>
         <div className="foot">
           {window.pen && <button onClick={() => window.pen!.vault.reveal()}>Show folder in Files</button>}
+          {window.pen && <button onClick={backup}>Back up vault to zip…</button>}
+          {window.pen && <button onClick={restore}>Restore from backup…</button>}
+          <button onClick={cleanup}>Clean up unused files…</button>
           <button onClick={() => changeVault().catch((e) => setError(msg(e)))}>Change notes folder…</button>
         </div>
       </aside>
       <main className="main">
         {open ? (
-          <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} />
+          <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} choose={dlg.choose} />
         ) : (
           <>
             <header className="bar">
@@ -250,6 +304,7 @@ export default function App() {
                 <button className="primary" onClick={newNote}>New note</button>
               </div>
             </header>
+            {notice && <p className="notice" role="status">{notice}</p>}
             {lib?.syncing && <p className="notice">Indexing notes… {lib.syncing.done}/{lib.syncing.total}</p>}
             {error && <p className="error" role="alert">{error}</p>}
             {hits ? (

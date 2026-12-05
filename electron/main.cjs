@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session, systemPrefere
 const path = require("path");
 const fs = require("fs/promises");
 const fsSync = require("fs");
+const { createBackup, restoreBackup } = require("./backup.cjs");
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -86,13 +87,45 @@ ipcMain.handle("fs:writeBytes", async (_e, r, p, data) => {
   try { await h.writeFile(Buffer.from(data)); await h.sync(); } finally { await h.close(); }
   await fs.rename(tmp, file);
 });
+// Whole-vault backup / restore. PENNOTES_EXPORT_DIR / PENNOTES_RESTORE_ZIP / PENNOTES_RESTORE_DEST skip the dialogs (automated tests only).
+ipcMain.handle("backup:create", async () => {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const name = `${path.basename(root)} backup ${stamp}.zip`;
+  let out;
+  if (process.env.PENNOTES_EXPORT_DIR) out = path.join(process.env.PENNOTES_EXPORT_DIR, name);
+  else {
+    const r = await dialog.showSaveDialog(win, { title: "Back up this vault", defaultPath: path.join(app.getPath("documents"), name), filters: [{ name: "Zip archive", extensions: ["zip"] }] });
+    if (r.canceled || !r.filePath) return null;
+    out = r.filePath;
+  }
+  if (path.resolve(out).startsWith(root + path.sep)) throw new Error("Save the backup outside the notes folder it is backing up.");
+  const res = await createBackup(root, out, (p) => win && win.webContents.send("backup:progress", { phase: "backup", ...p }));
+  return { path: out, ...res };
+});
+ipcMain.handle("backup:restore", async () => {
+  let zip = process.env.PENNOTES_RESTORE_ZIP, dest = process.env.PENNOTES_RESTORE_DEST;
+  if (!zip) {
+    const r = await dialog.showOpenDialog(win, { title: "Choose a PenNotes backup", properties: ["openFile"], filters: [{ name: "Zip archive", extensions: ["zip"] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    zip = r.filePaths[0];
+  }
+  if (!dest) {
+    const r = await dialog.showOpenDialog(win, { title: "Choose an empty folder to restore into", properties: ["openDirectory", "createDirectory"] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    dest = r.filePaths[0];
+  }
+  await restoreBackup(zip, dest, (p) => win && win.webContents.send("backup:progress", { phase: "restore", ...p }));
+  cfg.vault = dest; saveCfg();   // the restored vault becomes the active one; the old one is untouched
+  return ensureRoot();
+});
 // Export: the user picks where to save (native dialog). PENNOTES_EXPORT_DIR skips the dialog (automated tests only).
 ipcMain.handle("export:save", async (_e, name, data) => {
-  const safeName = path.basename(String(name)).replace(/[\\/:*?"<>|]/g, "_") || "export.pdf";
+  const safeName = path.basename(String(name)).replace(/[\\/:*?"<>|]/g, "_") || "export";
+  const ext = path.extname(safeName).slice(1).toLowerCase() || "pdf";
   let file;
   if (process.env.PENNOTES_EXPORT_DIR) file = path.join(process.env.PENNOTES_EXPORT_DIR, safeName);
   else {
-    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath("documents"), safeName), filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath("documents"), safeName), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
     if (r.canceled || !r.filePath) return null;
     file = r.filePath;
   }
@@ -152,6 +185,8 @@ function buildMenu() {
       { type: "separator" },
       { label: "Find in Library…", accelerator: "CmdOrCtrl+K", click: send("find") },
       { label: "Change Notes Folder…", click: send("change-vault") },
+      { label: "Back Up Vault to Zip…", click: send("backup") },
+      { label: "Restore Vault from Backup…", click: send("restore") },
       { label: "Show Notes Folder in Files", click: () => root && shell.openPath(root) },
       { type: "separator" },
       mac ? { role: "close" } : { role: "quit" },
