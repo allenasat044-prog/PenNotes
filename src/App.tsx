@@ -5,6 +5,9 @@ import { ElectronAdapter } from "./vault/electronAdapter";
 import { loadHandle, saveHandle } from "./vault/handleStore";
 import { LibraryIndex, findOrphans, type NoteMeta } from "./vault/library";
 import { NoteSession } from "./vault/noteStore";
+import { PluginHost } from "./plugins/host";
+import { createIframeTransport } from "./plugins/iframeTransport";
+import PluginsView from "./ui/PluginsView";
 import { search } from "./vault/search";
 import type { TreeNode } from "./vault/types";
 import NoteView from "./NoteView";
@@ -16,7 +19,7 @@ const webSupported = "showDirectoryPicker" in window;
 const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e7 ? 2 : 1)} MB`;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 
-type View = { k: "folder" } | { k: "all" } | { k: "fav" } | { k: "tag"; tag: string };
+type View = { k: "folder" } | { k: "all" } | { k: "fav" } | { k: "tag"; tag: string } | { k: "plugins" };
 
 function Tree({ nodes, current, colors, onFolder, onNote }: { nodes: TreeNode[]; current: string; colors: Record<string, { color?: string }>; onFolder: (p: string) => void; onNote: (n: TreeNode) => void }) {
   return (
@@ -67,18 +70,28 @@ export default function App() {
   const [active, setActive] = useState(0);
   const dlg = useDialogs();
   const searchEl = useRef<HTMLInputElement>(null);
+  const [plugins, setPlugins] = useState<PluginHost | null>(null);
+  const pluginsRef = useRef<PluginHost | null>(null); pluginsRef.current = plugins;
   const libRef = useRef<LibraryIndex | null>(null); libRef.current = lib;
   const opRef = useRef(false); // a backup/restore is running: progress messages may still arrive just AFTER the final result, so ignore them once it is over
   const finish = (m: string) => { opRef.current = false; setNotice(m); };
   const openRef = useRef<TreeNode | null>(null); openRef.current = open;
 
   useEffect(() => lib?.subscribe(() => setVer((n) => n + 1)), [lib]);
+  useEffect(() => plugins?.subscribe(() => setVer((n) => n + 1)), [plugins]);
   const refresh = useCallback(async () => { if (vault) setTree(await vault.tree()); }, [vault]);
   const run = async (fn: () => Promise<unknown>) => {
     try { setError(""); await fn(); await refresh(); } catch (e) { setError(msg(e)); }
   };
-  const mount = async (v: Vault, name: string) => {
-    await flushAll(); await libRef.current?.flush();
+  const mount = async (v: Vault, name: string, key = name) => {
+    await flushAll(); await libRef.current?.flush(); await pluginsRef.current?.flush(); pluginsRef.current?.dispose();
+    const storeKey = `pennotes.plugin-approvals:${key}`;
+    const ph = new PluginHost(v.fs, createIframeTransport, { approvals: { // approvals stay on this computer, outside the vault and its backups
+      load: () => { try { return JSON.parse(localStorage.getItem(storeKey) || "{}"); } catch { return {}; } },
+      save: (a) => { try { localStorage.setItem(storeKey, JSON.stringify(a)); } catch { /* ignore */ } },
+    } });
+    setPlugins(ph);
+    ph.load().catch((e) => setError(msg(e))); // enabled plugins start in the background; the library never waits for them
     const l = new LibraryIndex(v.fs);
     await l.load();
     setLib(l); setVault(v); setVaultName(name); setDir(""); setOpen(null); setView({ k: "folder" }); setQuery("");
@@ -88,7 +101,7 @@ export default function App() {
   };
 
   // --- desktop (Electron) vs browser fallback ---
-  const mountNative = async (info: { root: string; name: string }) => mount(new Vault(new ElectronAdapter(info.root)), info.name);
+  const mountNative = async (info: { root: string; name: string }) => mount(new Vault(new ElectronAdapter(info.root)), info.name, info.root);
   const pickWeb = async () => {
     const h: FileSystemDirectoryHandle = await (window as any).showDirectoryPicker({ mode: "readwrite" });
     await saveHandle(h); setSaved(h); await mount(new Vault(new FsaAdapter(h)), h.name);
@@ -160,7 +173,7 @@ export default function App() {
   }, []);
   useEffect(() => window.pen?.backup.onProgress((p) => opRef.current && setNotice(`${p.phase === "backup" ? "Backing up" : "Restoring"}… ${p.done}${p.total ? ` of ${p.total}` : ""} files (${mb(p.bytes)})`)), []);
   // main process asks us to save before the window closes
-  useEffect(() => window.pen?.onMenu(async (cmd) => { if (cmd === "flush") { await flushAll(); await libRef.current?.flush(); window.pen!.flushed(); } }), []);
+  useEffect(() => window.pen?.onMenu(async (cmd) => { if (cmd === "flush") { await flushAll(); await libRef.current?.flush(); await pluginsRef.current?.flush(); window.pen!.flushed(); } }), []);
   useEffect(() => window.pen?.onMenu((cmd) => {
     if (cmd === "undo" || cmd === "redo") {
       const a = document.activeElement;
@@ -208,7 +221,7 @@ export default function App() {
   const sel = Math.min(active, Math.max(0, (hits?.length ?? 1) - 1));
   const byName = (a: NoteMeta, b: NoteMeta) => a.title.localeCompare(b.title);
   const byRecent = (a: NoteMeta, b: NoteMeta) => b.updatedAt - a.updatedAt;
-  const flat: NoteMeta[] = lib && view.k !== "folder"
+  const flat: NoteMeta[] = lib && (view.k === "all" || view.k === "fav" || view.k === "tag")
     ? [...lib.notes.values()].filter((n) => view.k === "all" || (view.k === "fav" ? n.favorite : n.tags.some((t) => t.toLowerCase() === (view as { tag: string }).tag.toLowerCase()))).sort(sort === "name" ? byName : byRecent)
     : [];
   const hereRaw = find(tree, dir) ?? [];
@@ -273,12 +286,19 @@ export default function App() {
           {window.pen && <button onClick={backup}>Back up vault to zip…</button>}
           {window.pen && <button onClick={restore}>Restore from backup…</button>}
           <button onClick={cleanup}>Clean up unused files…</button>
+          <button className={!open && view.k === "plugins" ? "on" : ""} onClick={() => goView({ k: "plugins" })}>Plugins…</button>
           <button onClick={() => changeVault().catch((e) => setError(msg(e)))}>Change notes folder…</button>
         </div>
       </aside>
       <main className="main">
         {open ? (
-          <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} choose={dlg.choose} />
+          <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} choose={dlg.choose} plugins={plugins!} />
+        ) : view.k === "plugins" && plugins ? (
+          <>
+            {notice && <p className="notice" role="status">{notice}</p>}
+            {error && <p className="error" role="alert">{error}</p>}
+            <PluginsView host={plugins} confirm={dlg.confirm} onError={setError} onNotice={setNotice} />
+          </>
         ) : (
           <>
             <header className="bar">
@@ -288,7 +308,7 @@ export default function App() {
                     <button onClick={() => goDir("")}>{vaultName}</button>
                     {crumbs.map((c, i) => <button key={i} onClick={() => goDir(crumbs.slice(0, i + 1).join("/"))}>/ {c}</button>)}
                   </>
-                ) : <strong className="vtitle">{view.k === "all" ? "All notes" : view.k === "fav" ? "★ Favorites" : `#${view.tag}`}</strong>}
+                ) : <strong className="vtitle">{view.k === "all" ? "All notes" : view.k === "fav" ? "★ Favorites" : view.k === "tag" ? `#${view.tag}` : ""}</strong>}
               </nav>
               <div className="row">
                 <input ref={searchEl} className="search" type="search" placeholder="Search notes, tags and text…  (Ctrl/Cmd+K)" aria-label="Search notes" value={query}

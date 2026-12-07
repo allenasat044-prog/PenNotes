@@ -1,6 +1,6 @@
 import type { DirEntry } from "./vault/types";
 export interface PenApi {
-  vault: { get(): Promise<{ root: string; name: string }>; choose(): Promise<{ root: string; name: string } | null>; reveal(): Promise<string> };
+  vault: { get(): Promise<{ root: string; name: string }>; choose(): Promise<{ root: string; name: string } | null>; reveal(sub?: string): Promise<string> };
   fs: {
     list(root: string, dir: string): Promise<DirEntry[]>; read(root: string, p: string): Promise<string>; write(root: string, p: string, data: string): Promise<void>;
     append(root: string, p: string, data: string): Promise<void>;

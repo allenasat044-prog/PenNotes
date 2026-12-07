@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const inv = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 contextBridge.exposeInMainWorld("pen", {
-  vault: { get: () => inv("vault:get"), choose: () => inv("vault:choose"), reveal: () => inv("vault:reveal") },
+  vault: { get: () => inv("vault:get"), choose: () => inv("vault:choose"), reveal: (sub) => inv("vault:reveal", sub) },
   fs: {
     list: (r, d) => inv("fs:list", r, d), read: (r, p) => inv("fs:read", r, p), write: (r, p, data) => inv("fs:write", r, p, data),
     append: (r, p, data) => inv("fs:append", r, p, data),

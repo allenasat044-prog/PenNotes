@@ -1,4 +1,4 @@
-export type ToolName = "pen" | "highlighter" | "eraser" | "lasso" | "text" | "listen";
+export type ToolName = "pen" | "highlighter" | "eraser" | "lasso" | "text" | "listen" | (string & {}); // plugin tools are "<plugin>:<tool>"
 export interface Settings {
   tool: ToolName; penColor: string; penWidth: number; hlColor: string; hlWidth: number;
   eraserMode: "stroke" | "pixel"; eraserSize: number; snap: boolean; textSize: number; textColor: string;
@@ -17,9 +17,10 @@ const TOOLS: { id: ToolName; label: string; key: string }[] = [
   { id: "eraser", label: "Eraser", key: "E" }, { id: "lasso", label: "Select", key: "L" }, { id: "text", label: "Text", key: "T" }, { id: "listen", label: "Listen", key: "A" },
 ];
 
-interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void }
+interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void;
+  plugin?: { tools: { id: string; label: string; pluginName: string }[]; buttons: { plugin: string; id: string; label: string; title?: string; pluginName: string }[]; hasCommands: boolean; onButton: (plugin: string, id: string) => void; onCommands: () => void } }
 
-export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, hasPdf, onExport }: Props) {
+export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, hasPdf, onExport, plugin }: Props) {
   const hl = s.tool === "highlighter", drawing = s.tool === "pen" || hl;
   const colors = hl ? HL_COLORS : PEN_COLORS, color = hl ? s.hlColor : s.penColor;
   const widths = hl ? HL_W : PEN_W, width = hl ? s.hlWidth : s.penWidth;
@@ -28,6 +29,9 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
       <div className="seg">
         {TOOLS.map((t) => (
           <button key={t.id} aria-pressed={s.tool === t.id} title={`${t.label} (${t.key})`} onClick={() => patch({ tool: t.id })}>{t.label}</button>
+        ))}
+        {plugin?.tools.map((t) => (
+          <button key={t.id} aria-pressed={s.tool === t.id} title={`${t.label} (plugin: ${t.pluginName})`} onClick={() => patch({ tool: t.id })}>{t.label}</button>
         ))}
       </div>
       {drawing && (
@@ -78,6 +82,8 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
       )}
       {s.tool === "listen" && <span className="hint">Tap your writing to hear what was said when you wrote it</span>}
       {s.tool === "lasso" && <button disabled={!selCount} onClick={del}>Delete{selCount ? ` (${selCount})` : ""}</button>}
+      {plugin?.buttons.map((b) => <button key={b.plugin + b.id} title={b.title ?? `${b.label} (plugin: ${b.pluginName})`} onClick={() => plugin.onButton(b.plugin, b.id)}>{b.label}</button>)}
+      {plugin?.hasCommands && <button onClick={plugin.onCommands} title="Run a command added by a plugin">Commands…</button>}
       <span className="grow" />
       <button onClick={onExport} title="Save this note as a PNG image or a PDF">Export…</button>
       <button onClick={onImage} title="Insert an image or a PDF (or paste / drag one in)">Insert…</button>

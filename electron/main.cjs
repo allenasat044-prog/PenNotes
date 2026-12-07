@@ -39,7 +39,7 @@ ipcMain.handle("vault:choose", async () => {
   saveCfg();
   return ensureRoot();
 });
-ipcMain.handle("vault:reveal", () => shell.openPath(root));
+ipcMain.handle("vault:reveal", async (_e, sub) => { const p = sub ? safe(root, sub) : root; await fs.mkdir(p, { recursive: true }); return shell.openPath(p); });
 
 ipcMain.handle("fs:list", async (_e, r, dir) => {
   const ents = await fs.readdir(safe(r, dir), { withFileTypes: true });
