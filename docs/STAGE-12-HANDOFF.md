@@ -7,6 +7,11 @@
 - **Saved in the note file:** `pages[0].setup = { t: <template id>, n: <page count> }` in the snapshot, journal line `pg` (also for crash recovery); absent = unlimited canvas, so old notes and old app versions are unaffected. Template/page changes are not part of undo. Unknown template ids fall back to "Lined, white"; damaged setup opens as a blank note.
 - **Export:** PNG (whole note = all pages, or what is on screen) draws the template; PDF = one A4 sheet per page with the template as background and vector ink on top.
 
+**Added after part 1**
+- Toolbar tool buttons are icons (`src/ui/icons.tsx`, original line icons that follow the theme; Laser plugin tool uses the laser icon). Swap artwork by editing that file.
+- Full-screen writing: toolbar button or F key toggles `body.focus-mode` (hides sidebar and title bar; template pages are re-fitted to the new width).
+- `README.md` with usage, formats, status and a gap list.
+
 **Key decisions**
 - Page pictures are PNGs (2382 px wide = 3x the page, 128-colour palette, 13-45 KB each) stored as **data-URL TypeScript modules** in `src/templates/art/<id>.ts`, loaded lazily (one chunk each). Reason: the app loads from `file://`, where a normal image would taint the export canvas and cannot be read back for the PDF.
 - The pictures are the Flexcil artwork including its small footer text; replace the module contents to change that.

@@ -79,6 +79,18 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const deskColor = () => (window.matchMedia("(prefers-color-scheme: dark)").matches ? "#14181d" : "#d5dae1");
   const pagesDraw = (): PagesDraw | null => { const su = SU.current; return su ? { rects: pageRects(su.n), art: () => getArt(su.t), paper: templateOf(su.t).paper, desk: deskColor() } : null; };
 
+  // full-screen writing: a body class hides the sidebar and the note title bar (see styles.css)
+  const [focus, setFocus] = useState(false);
+  const focusRef = useRef<() => void>(() => {});
+  focusRef.current = () => setFocus((f) => !f);
+  useEffect(() => {
+    document.body.classList.toggle("focus-mode", focus);
+    const id = window.setTimeout(() => { if (SU.current) fit(false); }, 60); // the canvas has just resized: show a template page at the new width
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
+  useEffect(() => () => document.body.classList.remove("focus-mode"), []);
+
   // tools / settings
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const S = useRef(settings); S.current = settings;
@@ -426,6 +438,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
       if (mod && e.code === "KeyZ") { if (!window.pen) { e.preventDefault(); (e.shiftKey ? api.current.redo : api.current.undo)(); } return; } // desktop app: handled by the menu
       if (e.code === "Space") { space.current = true; e.preventDefault(); return; }
       if (mod || e.altKey) return;
+      if (e.code === "KeyF") { focusRef.current(); return; }
       const t: Record<string, ToolName> = { KeyP: "pen", KeyH: "highlighter", KeyE: "eraser", KeyL: "lasso", KeyT: "text", KeyA: "listen" };
       if (t[e.code]) api.current.tool(t[e.code]);
       else if (e.code === "Delete" || e.code === "Backspace") api.current.del();
@@ -704,7 +717,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   return (
     <div className="ink-root">
       <AudioBar recs={recs} audio={audio} onStart={startRecording} onStop={stopRecording} onDelete={removeRec} onError={onError} />
-      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} dark={dark} tpl={{ pages: setup?.n ?? 0, canRemove: lastPageEmpty(), onPick: pickTpl, onAdd: addPage, onRemove: removePage }} plugin={{ tools: plugins.tools(), buttons: plugins.buttons(), hasCommands: plugins.commands().length > 0, onButton: (p, id) => runPlugin(() => plugins.clickButton(p, id)), onCommands: runCommands }} />
+      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} dark={dark} focus={{ on: focus, toggle: () => setFocus((f) => !f) }} tpl={{ pages: setup?.n ?? 0, canRemove: lastPageEmpty(), onPick: pickTpl, onAdd: addPage, onRemove: removePage }} plugin={{ tools: plugins.tools(), buttons: plugins.buttons(), hasCommands: plugins.commands().length > 0, onButton: (p, id) => runPlugin(() => plugins.clickButton(p, id)), onCommands: runCommands }} />
       <input ref={fileEl} type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" multiple hidden
         onChange={(e) => { [...(e.target.files ?? [])].forEach((f) => addFile(f)); e.target.value = ""; }} />
       <div className="ink-wrap" ref={wrap}

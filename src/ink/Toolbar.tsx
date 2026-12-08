@@ -1,4 +1,5 @@
 import { MAX_PAGES } from "../templates/pages";
+import Icon, { hasIcon, type IconName } from "../ui/icons";
 export type ToolName = "pen" | "highlighter" | "eraser" | "lasso" | "text" | "listen" | (string & {}); // plugin tools are "<plugin>:<tool>"
 export interface Settings {
   tool: ToolName; penColor: string; penWidth: number; hlColor: string; hlWidth: number;
@@ -26,11 +27,11 @@ const TOOLS: { id: ToolName; label: string; key: string }[] = [
   { id: "eraser", label: "Eraser", key: "E" }, { id: "lasso", label: "Select", key: "L" }, { id: "text", label: "Text", key: "T" }, { id: "listen", label: "Listen", key: "A" },
 ];
 
-interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void; dark: boolean;
+interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void; dark: boolean; focus: { on: boolean; toggle: () => void };
   tpl: { pages: number; canRemove: boolean; onPick: () => void; onAdd: () => void; onRemove: () => void };
   plugin?: { tools: { id: string; label: string; pluginName: string }[]; buttons: { plugin: string; id: string; label: string; title?: string; pluginName: string }[]; hasCommands: boolean; onButton: (plugin: string, id: string) => void; onCommands: () => void } }
 
-export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, hasPdf, onExport, dark, tpl, plugin }: Props) {
+export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, hasPdf, onExport, dark, focus, tpl, plugin }: Props) {
   const hl = s.tool === "highlighter", drawing = s.tool === "pen" || hl;
   const pal = dark ? PEN_COLORS_DARK : PEN_COLORS, colors = hl ? HL_COLORS : pal, color = hl ? s.hlColor : s.penColor;
   const widths = hl ? HL_W : PEN_W, width = hl ? s.hlWidth : s.penWidth;
@@ -38,10 +39,10 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
     <div className="toolbar" role="toolbar" aria-label="Drawing tools">
       <div className="seg">
         {TOOLS.map((t) => (
-          <button key={t.id} aria-pressed={s.tool === t.id} title={`${t.label} (${t.key})`} onClick={() => patch({ tool: t.id })}>{t.label}</button>
+          <button key={t.id} className="ico" aria-label={t.label} aria-pressed={s.tool === t.id} title={`${t.label} (${t.key})`} onClick={() => patch({ tool: t.id })}>{hasIcon(t.id) ? <Icon name={t.id as IconName} /> : t.label}</button>
         ))}
         {plugin?.tools.map((t) => (
-          <button key={t.id} aria-pressed={s.tool === t.id} title={`${t.label} (plugin: ${t.pluginName})`} onClick={() => patch({ tool: t.id })}>{t.label}</button>
+          <button key={t.id} className={/(^|:)laser/.test(t.id) ? "ico" : undefined} aria-label={t.label} aria-pressed={s.tool === t.id} title={`${t.label} (plugin: ${t.pluginName})`} onClick={() => patch({ tool: t.id })}>{/(^|:)laser/.test(t.id) ? <Icon name="laser" /> : t.label}</button>
         ))}
       </div>
       {drawing && (
@@ -95,6 +96,7 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
       {plugin?.buttons.map((b) => <button key={b.plugin + b.id} title={b.title ?? `${b.label} (plugin: ${b.pluginName})`} onClick={() => plugin.onButton(b.plugin, b.id)}>{b.label}</button>)}
       {plugin?.hasCommands && <button onClick={plugin.onCommands} title="Run a command added by a plugin">Commands…</button>}
       <span className="grow" />
+      <button className="ico" aria-pressed={focus.on} aria-label={focus.on ? "Leave full-screen writing" : "Full-screen writing"} title={focus.on ? "Show the sidebar and title again (F)" : "Hide the sidebar and title bar so the page fills the window (F)"} onClick={focus.toggle}><Icon name={focus.on ? "shrink" : "expand"} /></button>
       <button onClick={tpl.onPick} title="Choose the page template for this note (lined, grid, legal pad, themes) or go back to the unlimited canvas">Template…</button>
       {tpl.pages > 0 && <button onClick={tpl.onAdd} disabled={tpl.pages >= MAX_PAGES} title="Add another page at the end">+ Page</button>}
       {tpl.canRemove && <button onClick={tpl.onRemove} title="Remove the last page (only while it is empty)">− Page</button>}

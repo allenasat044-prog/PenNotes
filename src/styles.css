@@ -94,3 +94,11 @@ mark{background:rgba(255,212,59,.55);color:inherit;border-radius:2px;padding:0 1
 .tpl-img{display:block;width:100%;aspect-ratio:794/1123;object-fit:cover;border:1px solid var(--line);border-radius:3px;box-shadow:0 1px 4px rgba(0,0,0,.2)}
 .tpl-blank{background:#fbfcfd radial-gradient(circle,#9aa6b2 1px,transparent 1.5px) 0 0/10px 10px}
 .tpl-name{font-size:.8rem;text-align:center;overflow-wrap:anywhere}
+.seg button.ico,.toolbar>button.ico{display:inline-flex;align-items:center;justify-content:center;padding:4px 8px;min-width:36px}
+.ico-svg{display:block;flex:none}
+.toolbar>button.ico[aria-pressed=true]{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+body.focus-mode .app{grid-template-columns:1fr}
+body.focus-mode .side,body.focus-mode .note-bar,body.focus-mode .main>.notice{display:none}
+body.focus-mode .main{padding:6px 8px}
+body.focus-mode .note{height:calc(100vh - 12px)}
+body.focus-mode .ink-wrap{border-radius:4px}
