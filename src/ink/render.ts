@@ -1,6 +1,6 @@
 import { getStroke } from "perfect-freehand";
 import type { Stroke } from "../vault/types";
-import { strokeBounds, type Rect } from "./bounds";
+import { intersects, strokeBounds, type Rect } from "./bounds";
 import type { StrokeIndex } from "./spatial";
 import { paintItems, type ItemLayer } from "./items";
 import { replayState, type Replay } from "./replay";
@@ -77,14 +77,35 @@ export function clear(ctx: CanvasRenderingContext2D) {
 }
 
 const GRID = 32, LOD_ZOOM = 0.35, MIN_PX = 0.7;
+/** Template pages: where they are, what is printed on them and the desk colour around them. Ink and items are clipped to the pages. */
+export interface PagesDraw { rects: Rect[]; art(i: number): ImageBitmap | null; paper: string; desk: string }
+function paintPages(ctx: CanvasRenderingContext2D, pg: PagesDraw, c: Camera, vw: number, vh: number) {
+  const view = { minX: c.x, minY: c.y, maxX: c.x + vw, maxY: c.y + vh };
+  ctx.fillStyle = pg.desk; ctx.fillRect(c.x, c.y, vw, vh);
+  const a = ctx.getTransform().a; // device pixels per world unit
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  for (let i = 0; i < pg.rects.length; i++) {
+    const r = pg.rects[i];
+    if (!intersects(r, view)) continue;
+    if (a > 0.1) { ctx.save(); ctx.shadowColor = "rgba(0,0,0,.28)"; ctx.shadowBlur = 12; ctx.shadowOffsetY = 2; ctx.fillStyle = pg.paper; ctx.fillRect(r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY); ctx.restore(); }
+    else { ctx.fillStyle = pg.paper; ctx.fillRect(r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY); }
+    const bmp = pg.art(i);
+    if (bmp) ctx.drawImage(bmp, r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY);
+  }
+  ctx.save(); ctx.beginPath(); // from here on only the pages themselves can be drawn on
+  for (const r of pg.rects) if (intersects(r, view)) ctx.rect(r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY);
+  ctx.clip();
+}
 export interface PaintStats { drawn: number; total: number; candidates: number }
 
 /** Full redraw of what is visible: dot grid + strokes found through the spatial index. */
-export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: Camera, dpr: number, hidden?: Set<Stroke> | null, layer?: ItemLayer, replay?: Replay | null, opts?: { grid?: boolean; lod?: boolean }): PaintStats {
+export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: Camera, dpr: number, hidden?: Set<Stroke> | null, layer?: ItemLayer, replay?: Replay | null, opts?: { grid?: boolean; lod?: boolean; pages?: PagesDraw | null }): PaintStats {
   clear(ctx);
   applyCamera(ctx, c, dpr);
   const vw = ctx.canvas.width / dpr / c.zoom, vh = ctx.canvas.height / dpr / c.zoom;
-  if (opts?.grid !== false && GRID * c.zoom >= 10) {
+  const pg = opts?.pages ?? null;
+  if (pg) paintPages(ctx, pg, c, vw, vh); // leaves a clip on the context: restored before returning
+  if (!pg && opts?.grid !== false && GRID * c.zoom >= 10) {
     ctx.fillStyle = "rgba(120,135,150,.4)";
     const r = 1.5 / c.zoom;
     for (let x = Math.floor(c.x / GRID) * GRID; x < c.x + vw; x += GRID)
@@ -113,5 +134,6 @@ export function paintBase(ctx: CanvasRenderingContext2D, index: StrokeIndex, c: 
       } else paintStroke(ctx, draw, !partial);
     }
   }
+  if (pg) ctx.restore();
   return { drawn, total: index.size, candidates: visible.length };
 }

@@ -1,3 +1,4 @@
+import { MAX_PAGES } from "../templates/pages";
 export type ToolName = "pen" | "highlighter" | "eraser" | "lasso" | "text" | "listen" | (string & {}); // plugin tools are "<plugin>:<tool>"
 export interface Settings {
   tool: ToolName; penColor: string; penWidth: number; hlColor: string; hlWidth: number;
@@ -9,7 +10,15 @@ export const loadSettings = (): Settings => {
 };
 export const saveSettings = (s: Settings) => { try { localStorage.setItem("pen.settings", JSON.stringify(s)); } catch { /* ignore */ } };
 
-const PEN_COLORS = ["#17202b", "#2554d6", "#d92d20", "#1f9d55", "#f08c00", "#8a3ffc"];
+export const PEN_COLORS = ["#17202b", "#2554d6", "#d92d20", "#1f9d55", "#f08c00", "#8a3ffc"];
+/** Same six slots for dark paper (dark templates): switching template keeps your pen's slot and swaps the shade. */
+export const PEN_COLORS_DARK = ["#f1f3f5", "#74c0fc", "#ff8787", "#8ce99a", "#ffc078", "#d0bfff"];
+export function fitPalette(s: Settings, dark: boolean): Settings {
+  const from = dark ? PEN_COLORS : PEN_COLORS_DARK, to = dark ? PEN_COLORS_DARK : PEN_COLORS;
+  const map = (c: string) => { const i = from.indexOf(c); return i >= 0 ? to[i] : c; };
+  const penColor = map(s.penColor), textColor = map(s.textColor);
+  return penColor === s.penColor && textColor === s.textColor ? s : { ...s, penColor, textColor };
+}
 const HL_COLORS = ["#ffd43b", "#69db7c", "#ff8787", "#74c0fc", "#da77f2"];
 const PEN_W = [2, 4, 8], HL_W = [14, 22, 34], ER_SIZES = [8, 14, 28], TEXT_SIZES = [16, 22, 32, 48];
 const TOOLS: { id: ToolName; label: string; key: string }[] = [
@@ -17,12 +26,13 @@ const TOOLS: { id: ToolName; label: string; key: string }[] = [
   { id: "eraser", label: "Eraser", key: "E" }, { id: "lasso", label: "Select", key: "L" }, { id: "text", label: "Text", key: "T" }, { id: "listen", label: "Listen", key: "A" },
 ];
 
-interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void;
+interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void; dark: boolean;
+  tpl: { pages: number; canRemove: boolean; onPick: () => void; onAdd: () => void; onRemove: () => void };
   plugin?: { tools: { id: string; label: string; pluginName: string }[]; buttons: { plugin: string; id: string; label: string; title?: string; pluginName: string }[]; hasCommands: boolean; onButton: (plugin: string, id: string) => void; onCommands: () => void } }
 
-export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, hasPdf, onExport, plugin }: Props) {
+export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, hasPdf, onExport, dark, tpl, plugin }: Props) {
   const hl = s.tool === "highlighter", drawing = s.tool === "pen" || hl;
-  const colors = hl ? HL_COLORS : PEN_COLORS, color = hl ? s.hlColor : s.penColor;
+  const pal = dark ? PEN_COLORS_DARK : PEN_COLORS, colors = hl ? HL_COLORS : pal, color = hl ? s.hlColor : s.penColor;
   const widths = hl ? HL_W : PEN_W, width = hl ? s.hlWidth : s.penWidth;
   return (
     <div className="toolbar" role="toolbar" aria-label="Drawing tools">
@@ -69,7 +79,7 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
       {s.tool === "text" && (
         <>
           <div className="seg">
-            {PEN_COLORS.map((c) => (
+            {pal.map((c) => (
               <button key={c} className="sw" style={{ background: c }} aria-label={`Text color ${c}`} aria-pressed={s.textColor === c} onClick={() => patch({ textColor: c })} />
             ))}
           </div>
@@ -85,6 +95,9 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
       {plugin?.buttons.map((b) => <button key={b.plugin + b.id} title={b.title ?? `${b.label} (plugin: ${b.pluginName})`} onClick={() => plugin.onButton(b.plugin, b.id)}>{b.label}</button>)}
       {plugin?.hasCommands && <button onClick={plugin.onCommands} title="Run a command added by a plugin">Commands…</button>}
       <span className="grow" />
+      <button onClick={tpl.onPick} title="Choose the page template for this note (lined, grid, legal pad, themes) or go back to the unlimited canvas">Template…</button>
+      {tpl.pages > 0 && <button onClick={tpl.onAdd} disabled={tpl.pages >= MAX_PAGES} title="Add another page at the end">+ Page</button>}
+      {tpl.canRemove && <button onClick={tpl.onRemove} title="Remove the last page (only while it is empty)">− Page</button>}
       <button onClick={onExport} title="Save this note as a PNG image or a PDF">Export…</button>
       <button onClick={onImage} title="Insert an image or a PDF (or paste / drag one in)">Insert…</button>
       <button disabled={!canUndo} onClick={undo} title="Undo (Ctrl/Cmd+Z)">Undo</button>

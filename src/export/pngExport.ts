@@ -1,7 +1,7 @@
 import type { Item, PdfPageItem } from "../vault/types";
 import { intersects, type Rect } from "../ink/bounds";
 import { itemBounds, type ItemLayer } from "../ink/items";
-import { paintBase } from "../ink/render";
+import { paintBase, type PagesDraw } from "../ink/render";
 import type { StrokeIndex } from "../ink/spatial";
 
 export const MAX_SIDE = 8192, MAX_PIXELS = 40_000_000;
@@ -22,7 +22,7 @@ export function pngScale(rect: Rect, want = 2): number {
 }
 
 export interface PngInput {
-  index: StrokeIndex; items: Item[]; rect: Rect; scale: number;
+  pages?: PagesDraw | null; index: StrokeIndex; items: Item[]; rect: Rect; scale: number;
   image(src: string): Promise<ImageBitmap | null>;
   pdfPage(item: PdfPageItem, px: number): Promise<ImageBitmap | null>;
 }
@@ -39,7 +39,7 @@ export async function renderPng(o: PngInput): Promise<Uint8Array> {
       else if (i.k === "pdf") { const b = await o.pdfPage(i, i.w * o.scale); if (b) pages.set(i.id, b); }
     }
     const layer: ItemLayer = { items: o.items, hidden: null, image: (s) => imgs.get(s) ?? null, pdf: (i) => pages.get(i.id) ?? null };
-    paintBase(ctx, o.index, { x: o.rect.minX, y: o.rect.minY, zoom: o.scale }, 1, null, layer, null, { grid: false, lod: false });
+    paintBase(ctx, o.index, { x: o.rect.minX, y: o.rect.minY, zoom: o.scale }, 1, null, layer, null, { grid: false, lod: false, pages: o.pages });
     ctx.globalCompositeOperation = "destination-over"; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); // paper colour BEHIND the drawing (paintBase starts by clearing the canvas)
     const blob = await new Promise<Blob>((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error("The image was too large to create."))), "image/png"));
     return new Uint8Array(await blob.arrayBuffer());

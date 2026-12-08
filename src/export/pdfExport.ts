@@ -4,6 +4,7 @@ import { strokeBounds, intersects, type Rect } from "../ink/bounds";
 import { strokeOutline, HL_ALPHA } from "../ink/render";
 import { itemBounds, type Measure } from "../ink/items";
 import { sniffImage } from "../vault/media";
+import { PAGE_H, PAGE_W, pageRect } from "../templates/pages";
 
 export interface ExportDeps {
   strokes: Stroke[]; items: Item[];
@@ -127,4 +128,16 @@ export async function exportAnnotatedPdf(d: ExportDeps): Promise<Uint8Array> {
 
 async function cloneOf(out: PDFDocument, src: PDFDocument, pageNo: number) {
   return (await out.copyPages(src, [pageNo - 1]))[0];
+}
+
+/** A note on template pages: one A4 sheet per page, the template picture as background, ink/images/text on top (ink stays vector). */
+export async function exportTemplatePdf(d: ExportDeps, pageCount: number, art: Uint8Array): Promise<Uint8Array> {
+  const out = await PDFDocument.create(), L = makeLayer(out, d), bg = await out.embedPng(art);
+  const s = 595.276 / PAGE_W, pw = PAGE_W * s, ph = PAGE_H * s;
+  for (let i = 0; i < pageCount; i++) {
+    const r = pageRect(i), page = out.addPage([pw, ph]);
+    page.drawImage(bg, { x: 0, y: 0, width: pw, height: ph });
+    await drawLayer(L, page, [s, 0, 0, -s, -r.minX * s, r.maxY * s], r);
+  }
+  return out.save();
 }

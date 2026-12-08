@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
-import type { ImageItem, Item, PdfPageItem, Recording, Stroke, TextItem, View } from "../vault/types";
+import type { ImageItem, Item, PageSetup, PdfPageItem, Recording, Stroke, TextItem, View } from "../vault/types";
 import type { AudioService } from "../vault/audio";
 import type { PluginHost } from "../plugins/host";
 import { drawOverlay } from "../plugins/overlay";
@@ -12,13 +12,16 @@ import { browserDeps, saveFile } from "../export/browserDeps";
 import { contentBounds, pngScale, renderPng } from "../export/pngExport";
 import type { Op } from "../vault/noteStore";
 import type { MediaStore } from "../vault/media";
-import { applyCamera, clampZoom, clear, fitCamera, paintBase, paintStroke, toWorld, type Camera } from "./render";
+import { applyCamera, clampZoom, clear, fitCamera, paintBase, paintStroke, toWorld, type Camera, type PagesDraw } from "./render";
+import { DEFAULT_TEMPLATE, templateOf } from "../templates/catalog";
+import { artBitmap, artBytes } from "../templates/artwork";
+import { MAX_PAGES, PAGE_H, PAGE_W, clampCamera, clampPoints, clampTo, fitPageCamera, inside, nearestPage, pageAt, pageRect, pageRects, pagesBounds, placeInPages, shiftInto } from "../templates/pages";
 import { StrokeIndex } from "./spatial";
-import { strokeBounds, type Rect } from "./bounds";
+import { intersects, strokeBounds, type Rect } from "./bounds";
 import { eraseSplit, pointInPoly, strokeHit, transformStroke } from "./edit";
 import { hitItem, itemBounds, paintItem, transformItem, type ItemLayer } from "./items";
 import { recognize } from "./shapes";
-import Toolbar, { loadSettings, saveSettings, type Settings, type ToolName } from "./Toolbar";
+import Toolbar, { fitPalette, loadSettings, saveSettings, type Settings, type ToolName } from "./Toolbar";
 import { registerEditor, registerPreFlush } from "../flushRegistry";
 
 const PALM_MS = 600, HOLD_MS = 600, MAX_HIST = 300, ACCENT = "#2554d6";
@@ -29,7 +32,7 @@ type Drag = { id: number; kind: "move" | "scale"; start: Pt; ax: number; ay: num
 
 /** Input model: pen & mouse use the active tool. Fingers pan (1) / pinch-zoom (2), ignored while a pen is near.
  *  Space+drag or middle mouse pans. Wheel pans; Ctrl/Cmd+wheel zooms. Pen eraser end = eraser. */
-export default function InkCanvas({ initial, initialItems, recordings, audio, media, pdfs, exportName, choose, plugins, view, onOp, onRec, onView, onError, onNotice }: { initial: Stroke[]; initialItems: Item[]; recordings: Recording[]; audio: AudioService; media: MediaStore; pdfs: PdfStore; exportName: string; choose: (title: string, options: { value: string; label: string }[], ok?: string) => Promise<string | null>; plugins: PluginHost; view?: View; onOp: (op: Op) => void; onRec: (c: { add?: Recording[]; remove?: string[] }) => void; onView: (v: View) => void; onError: (m: string) => void; onNotice: (m: string) => void }) {
+export default function InkCanvas({ initial, initialItems, recordings, audio, media, pdfs, exportName, choose, confirm, pickTemplate, setup: initialSetup, onSetup, plugins, view, onOp, onRec, onView, onError, onNotice }: { initial: Stroke[]; initialItems: Item[]; recordings: Recording[]; audio: AudioService; media: MediaStore; pdfs: PdfStore; exportName: string; choose: (title: string, options: { value: string; label: string }[], ok?: string) => Promise<string | null>; confirm: (title: string, body: string, ok?: string) => Promise<boolean>; pickTemplate: (title: string, current: string, ok?: string, blank?: boolean) => Promise<string | null>; setup: PageSetup | null; onSetup: (s: PageSetup | null) => void; plugins: PluginHost; view?: View; onOp: (op: Op) => void; onRec: (c: { add?: Recording[]; remove?: string[] }) => void; onView: (v: View) => void; onError: (m: string) => void; onNotice: (m: string) => void }) {
   const wrap = useRef<HTMLDivElement>(null);
   const baseEl = useRef<HTMLCanvasElement>(null);
   const liveEl = useRef<HTMLCanvasElement>(null);
@@ -53,7 +56,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const plugMove = useRef<{ raf: number; tool: string; ev: PointerEvt | null }>({ raf: 0, tool: "", ev: null });
   const [, setPlugVer] = useState(0);
   const cam = useRef<Camera>(view ?? { x: 0, y: 0, zoom: 1 });
-  const needFit = useRef(!view && initial.length > 0);
+  const needFit = useRef(!view && (initial.length > 0 || !!initialSetup));
   const viewTimer = useRef<number>();
   const perf = useRef(false);
   const statEl = useRef<HTMLSpanElement>(null);
@@ -62,11 +65,25 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const raf = useRef({ base: 0, live: 0 });
   const [zoomPct, setZoomPct] = useState(Math.round((view?.zoom ?? 1) * 100));
 
+  // template pages (null = the unlimited canvas)
+  const [setup, setSetup] = useState<PageSetup | null>(initialSetup);
+  const SU = useRef(setup); SU.current = setup;
+  const dark = !!setup && templateOf(setup.t).dark;
+  const arts = useRef(new Map<string, ImageBitmap | null>());
+  const getArt = (id: string): ImageBitmap | null => {
+    if (arts.current.has(id)) return arts.current.get(id) ?? null;
+    arts.current.set(id, null);
+    artBitmap(id).then((b) => { arts.current.set(id, b); scheduleBase(); }).catch(() => { /* stays on the plain paper colour */ });
+    return null;
+  };
+  const deskColor = () => (window.matchMedia("(prefers-color-scheme: dark)").matches ? "#14181d" : "#d5dae1");
+  const pagesDraw = (): PagesDraw | null => { const su = SU.current; return su ? { rects: pageRects(su.n), art: () => getArt(su.t), paper: templateOf(su.t).paper, desk: deskColor() } : null; };
+
   // tools / settings
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const S = useRef(settings); S.current = settings;
   // pointer state
-  const cur = useRef<{ id: number; stroke: Stroke; start: number; snapped?: boolean } | null>(null);
+  const cur = useRef<{ id: number; stroke: Stroke; start: number; snapped?: boolean; rect?: Rect } | null>(null);
   const erase = useRef<{ id: number; last: Pt; r: number; mode: "stroke" | "pixel"; removed: Stroke[]; added: Set<Stroke> } | null>(null);
   const lasso = useRef<{ id: number; pts: Pt[] } | null>(null);
   const drag = useRef<Drag | null>(null);
@@ -100,7 +117,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const doPaint = () => {
     if (!baseEl.current) return;
     const t0 = performance.now();
-    const st = paintBase(baseCtx(), index.current, cam.current, size.current.dpr, hidden.current, layer(), replayInfo());
+    const st = paintBase(baseCtx(), index.current, cam.current, size.current.dpr, hidden.current, layer(), replayInfo(), { pages: pagesDraw() });
     if (perf.current) {
       const ms = performance.now() - t0;
       const arr = ((window as unknown as { __penPerf?: number[] }).__penPerf ??= []);
@@ -146,8 +163,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     }
     drawOverlay(ctx, plugins.overlayShapes()); // temporary drawings from plugins (laser pointer, previews); never saved
     if (S.current.tool === "eraser" && hover.current) {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.strokeStyle = "rgba(40,50,60,.7)"; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(hover.current.x, hover.current.y, S.current.eraserSize, 0, Math.PI * 2); ctx.stroke();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.beginPath(); ctx.arc(hover.current.x, hover.current.y, S.current.eraserSize, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 3.5; ctx.stroke(); ctx.strokeStyle = "rgba(40,50,60,.8)"; ctx.lineWidth = 1.5; ctx.stroke(); // light halo + dark line: visible on every paper
     }
   };
   const scheduleLive = () => {
@@ -157,6 +174,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
 
   // ---------- camera ----------
   const setCam = (x: number, y: number, zoom: number, persist = true) => {
+    const su = SU.current;
+    if (su) { const c = clampCamera(x, y, zoom, su.n, size.current.w, size.current.h); x = c.x; y = c.y; } // template pages: keep them in reach
     cam.current = { x, y, zoom };
     setZoomPct(Math.round(zoom * 100));
     if (editRef.current) setTick((t) => t + 1); // keep the text editor glued to the canvas while panning/zooming
@@ -170,6 +189,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     setCam(w.x - sx / z, w.y - sy / z, z);
   };
   const fit = (persist = true) => {
+    if (SU.current) { const c = fitPageCamera(size.current.w, size.current.h); return setCam(c.x, c.y, c.zoom, persist); }
     const b = index.current.bounds();
     if (!b) return setCam(0, 0, 1, persist);
     const c = fitCamera(b, size.current.w, size.current.h);
@@ -227,7 +247,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   };
   const newText = (at: Pt, text = ""): TextItem => ({ id: crypto.randomUUID(), k: "text", x: r2(at.x), y: r2(at.y), w: 300, text, size: S.current.textSize, color: S.current.textColor });
   const insertText = (text: string) => {
-    const c = cam.current, it = newText(toWorld(c, size.current.w / 2 - 150 * c.zoom, size.current.h / 2 - 20 * c.zoom), text.trim());
+    const c = cam.current, raw = newText(toWorld(c, size.current.w / 2 - 150 * c.zoom, size.current.h / 2 - 20 * c.zoom), text.trim());
+    const su = SU.current, pp = su ? placeInPages(su.n, raw.x, raw.y, raw.w, 60) : null, it = pp ? { ...raw, x: r2(pp.x), y: r2(pp.y) } : raw;
     commit({ removed: [], added: [], addedItems: [it] });
     patch({ tool: "lasso" }); setSelection([], [it]);
   };
@@ -235,8 +256,11 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     try {
       const m = await media.save(blob), c = cam.current;
       const center = at ?? toWorld(c, size.current.w / 2, size.current.h / 2);
-      const w = Math.min(m.w, (size.current.w / c.zoom) * 0.6), h = (w * m.h) / m.w;
-      const it: ImageItem = { id: crypto.randomUUID(), k: "image", x: r2(center.x - w / 2), y: r2(center.y - h / 2), w: r2(w), h: r2(h), src: m.src };
+      let w = Math.min(m.w, (size.current.w / c.zoom) * 0.6), h = (w * m.h) / m.w;
+      const su = SU.current;
+      if (su) { const k = Math.min(1, (PAGE_W * 0.9) / w, (PAGE_H * 0.9) / h); w *= k; h *= k; } // never bigger than a page
+      const at2 = su ? placeInPages(su.n, center.x - w / 2, center.y - h / 2, w, h) : { x: center.x - w / 2, y: center.y - h / 2 };
+      const it: ImageItem = { id: crypto.randomUUID(), k: "image", x: r2(at2.x), y: r2(at2.y), w: r2(w), h: r2(h), src: m.src };
       imgs.current.delete(m.src); // drop any stale "missing" entry; getImage() will pick up the decoded bitmap
       commit({ removed: [], added: [], addedItems: [it] });
       patch({ tool: "lasso" }); setSelection([], [it]);
@@ -271,6 +295,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     catch (e) { onError(e instanceof Error ? e.message : String(e)); }
   };
   const insertPdf = async (file: Blob, at?: Pt) => {
+    if (SU.current) return onNotice("PDF pages can't be added to a note that uses a page template. Choose Template… > Blank, or start a blank note.");
     try {
       const src = await pdfs.save(new Uint8Array(await file.arrayBuffer()));
       const sizes = await pdfs.layout(src);
@@ -290,13 +315,13 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   /** Export… : PNG (whole note or what is on screen) or PDF. Everything the screen shows is included, ink stays sharp. */
   const doExport = async () => {
     if (editRef.current) finishEdit();
-    const all = [...items.current.values()], hasPdf = all.some((i) => i.k === "pdf");
-    const rect = contentBounds(index.current, all);
+    const all = [...items.current.values()], hasPdf = all.some((i) => i.k === "pdf"), su = SU.current;
+    const rect = su ? pagesBounds(su.n) : contentBounds(index.current, all); // a template note exports its whole pages, even when still blank
     if (!rect) return onNotice("Nothing to export yet: write or insert something first.");
     const kind = await choose("Export this note as…", [
       { value: "png-all", label: "PNG image: the whole note" },
       { value: "png-view", label: "PNG image: what's on screen now" },
-      hasPdf ? { value: "pdf-pages", label: "PDF: the imported pages with your writing on top" } : { value: "pdf-all", label: "PDF: the whole note on one page" },
+      hasPdf ? { value: "pdf-pages", label: "PDF: the imported pages with your writing on top" } : { value: "pdf-all", label: su ? `PDF: ${su.n} A4 page${su.n > 1 ? "s" : ""} with the template` : "PDF: the whole note on one page" },
       ...plugins.exportFormats().map((f) => ({ value: `plugin:${f.plugin}:${f.id}`, label: `${f.label} (plugin: ${f.pluginName})` })),
     ], "Export");
     if (!kind) return;
@@ -311,12 +336,14 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
       }
       if (kind.startsWith("png")) {
         const c = cam.current, r = kind === "png-view" ? { minX: c.x, minY: c.y, maxX: c.x + size.current.w / c.zoom, maxY: c.y + size.current.h / c.zoom } : rect;
-        bytes = await renderPng({ index: index.current, items: all, rect: r, scale: pngScale(r, kind === "png-view" ? Math.max(c.zoom * 2, 0.05) : 2), image: (s) => media.get(s), pdfPage: (it, px) => pdfs.renderPage(it, px) });
+        const bmp = su ? await artBitmap(su.t) : null;
+        const pages: PagesDraw | null = su ? { rects: pageRects(su.n), art: () => bmp, paper: templateOf(su.t).paper, desk: "#d5dae1" } : null;
+        bytes = await renderPng({ pages, index: index.current, items: all, rect: r, scale: pngScale(r, kind === "png-view" ? Math.max(c.zoom * 2, 0.05) : 2), image: (s) => media.get(s), pdfPage: (it, px) => pdfs.renderPage(it, px) });
         name = `${exportName}.png`;
       } else {
-        const { exportAnnotatedPdf, exportNotePdf } = await import("../export/pdfExport"); // pdf-lib is only loaded when exporting
+        const { exportAnnotatedPdf, exportNotePdf, exportTemplatePdf } = await import("../export/pdfExport"); // pdf-lib is only loaded when exporting
         const deps = { strokes: index.current.list(), items: all, pdfBytes: (s: string) => pdfs.bytesOf(s), imageBytes: (s: string) => media.bytesOf(s), ...browserDeps };
-        bytes = kind === "pdf-pages" ? await exportAnnotatedPdf(deps) : await exportNotePdf(deps, rect);
+        bytes = kind === "pdf-pages" ? await exportAnnotatedPdf(deps) : su ? await exportTemplatePdf(deps, su.n, await artBytes(su.t)) : await exportNotePdf(deps, rect);
         name = kind === "pdf-pages" ? `${exportName} (annotated).pdf` : `${exportName}.pdf`;
       }
       const where = await saveFile(name, bytes);
@@ -328,6 +355,48 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     setSettings((s) => { const n = { ...s, ...p }; saveSettings(n); return n; });
     if (p.tool && p.tool !== "lasso") setSelection(null);
   };
+  // ---------- page templates ----------
+  const applySetup = (next: PageSetup | null, then?: () => void) => {
+    if (editRef.current) finishEdit();
+    SU.current = next; setSetup(next); onSetup(next); // saved with the note (not part of undo)
+    setSelection(null);
+    if (then) then(); else fit();
+    scheduleBase();
+  };
+  const pickTpl = async () => {
+    if (editRef.current) finishEdit();
+    const cur = SU.current, all = [...items.current.values()];
+    const t = await pickTemplate(cur ? "Change the page template" : "Choose a page template", cur ? cur.t : "", "Use this template", true);
+    if (t === null || t === (cur?.t ?? "")) return;
+    try { localStorage.setItem("pen.lastTemplate", t); } catch { /* ignore */ }
+    if (t && all.some((i) => i.k === "pdf")) return onNotice("This note has imported PDF pages, so it can't use a page template.");
+    const rect = contentBounds(index.current, all, 0);
+    const warn: string[] = [];
+    if (t && !cur && rect && !inside(rect, pagesBounds(1))) warn.push("Writing or pictures outside the first page will be hidden (not deleted). Choosing Blank brings them back.");
+    if (index.current.size > 0 && (cur ? templateOf(cur.t).dark : false) !== (t ? templateOf(t).dark : false)) warn.push("The paper changes between light and dark, so ink you already wrote may be hard to see. Your writing itself is not changed.");
+    if (warn.length && !(await confirm(t ? "Use this template?" : "Go back to the blank canvas?", warn.join(" "), "Continue"))) return;
+    if (!t) return applySetup(null);
+    applySetup({ t, n: cur?.n ?? 1 }, cur ? () => scheduleBase() : undefined); // same page count: keep the camera; first time: fit the page
+  };
+  const lastPageEmpty = (): boolean => {
+    const su = SU.current;
+    if (!su || su.n < 2) return false;
+    const r = pageRect(su.n - 1);
+    return !index.current.query(r).some((s) => intersects(strokeBounds(s), r)) && ![...items.current.values()].some((i) => intersects(itemBounds(i), r));
+  };
+  const addPage = () => {
+    const su = SU.current;
+    if (!su || su.n >= MAX_PAGES) return;
+    const next = { t: su.t, n: su.n + 1 };
+    applySetup(next, () => { const z = cam.current.zoom; setCam(cam.current.x, pageRect(su.n).minY - 24 / z, z); }); // scroll to the new page
+  };
+  const removePage = () => {
+    const su = SU.current;
+    if (!su || !lastPageEmpty()) return;
+    applySetup({ t: su.t, n: su.n - 1 }, () => setCam(cam.current.x, cam.current.y, cam.current.zoom));
+  };
+  useEffect(() => { setSettings((s) => { const n = fitPalette(s, dark); if (n === s) return s; saveSettings(n); return n; }); }, [dark]); // dark paper: light ink colours (same slots)
+
   api.current = { undo, redo, del: deleteSel, tool: (t) => patch({ tool: t }), image: insertImage, file: addFile, text: insertText, finish: finishEdit, stopRec: stopRecording, addStrokes: (l) => commit({ removed: [], added: l }) };
 
   // ---------- setup ----------
@@ -378,7 +447,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     plugins.attachNote({ // what plugins are allowed to see/do with the open note (each call is permission-checked by the host)
       info: () => { const b = index.current.bounds(); return { title: exportName, strokes: index.current.size, items: items.current.size, text: [...items.current.values()].filter((i) => i.k === "text").map((i) => (i as TextItem).text).join("\n").slice(0, 100000), bounds: b ? [b.minX, b.minY, b.maxX, b.maxY] : null }; },
       strokes: ({ points, limit }) => index.current.list().slice(0, limit).map((s) => { const b = strokeBounds(s); return { id: s.id, tool: s.tool, color: s.color, width: s.width, t0: s.t0, bounds: [b.minX, b.minY, b.maxX, b.maxY], pointCount: s.points.length, ...(points ? { points: s.points } : {}) }; }),
-      addStrokes: (list) => { const made: Stroke[] = list.map((s) => ({ id: crypto.randomUUID(), tool: s.tool, color: s.color, width: s.width, t0: Date.now(), ...(s.simulatePressure ? { simulatePressure: true } : {}), points: s.points })); api.current.addStrokes(made); return made.length; },
+      addStrokes: (list) => { const su = SU.current; // on a template, strokes from plugins are pulled onto the page they start on
+        const made: Stroke[] = list.map((s) => ({ id: crypto.randomUUID(), tool: s.tool, color: s.color, width: s.width, t0: Date.now(), ...(s.simulatePressure ? { simulatePressure: true } : {}), points: su && s.points.length ? clampPoints(s.points, pageRect(nearestPage(su.n, s.points[0][0], s.points[0][1]))) : s.points })); api.current.addStrokes(made); return made.length; },
     });
     const unsubPlug = plugins.subscribe(() => setPlugVer((v) => v + 1));
     const unsubOv = plugins.subscribeOverlay(() => scheduleLive());
@@ -414,8 +484,9 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (d.snapped) return;
     const pen = e.nativeEvent.pointerType === "pen";
     for (const ev of events(e)) {
-      const w = worldOf(ev), pr = pen ? (ev.pressure > 0 ? ev.pressure : 0.5) : 0.5;
-      d.stroke.points.push([r2(w.x), r2(w.y), Math.round(pr * 1000) / 1000, Math.max(0, Math.round(ev.timeStamp - d.start))]);
+      const w0 = worldOf(ev), pr = pen ? (ev.pressure > 0 ? ev.pressure : 0.5) : 0.5;
+      const [wx, wy] = d.rect ? clampTo(d.rect, w0.x, w0.y) : [w0.x, w0.y]; // on a template the pen stays on its page
+      d.stroke.points.push([r2(wx), r2(wy), Math.round(pr * 1000) / 1000, Math.max(0, Math.round(ev.timeStamp - d.start))]);
     }
   };
   // hold-to-snap: if the pointer rests (<5px) for HOLD_MS, try to turn the stroke into a line/circle
@@ -429,7 +500,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
       const c = cur.current;
       if (!c || c.snapped) return;
       const pts = recognize(c.stroke.points, cam.current.zoom);
-      if (pts) { c.stroke.points = pts; c.snapped = true; scheduleLive(); }
+      if (pts) { c.stroke.points = c.rect ? clampPoints(pts, c.rect) : pts; c.snapped = true; scheduleLive(); }
     }, HOLD_MS) };
   };
   const clearHold = () => { window.clearTimeout(hold.current?.timer); hold.current = null; };
@@ -473,8 +544,10 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (tool === "listen") { listenAt(w); return; }
     if (tool === "text") {
       const hit = hitItem(items.current.values(), w.x, w.y, "text") as TextItem | null;
+      const su = SU.current; let at = { x: w.x, y: w.y };
+      if (!hit && su) { if (pageAt(su.n, w.x, w.y) < 0) return; at = placeInPages(su.n, w.x, w.y, 300, 40); } // new text boxes start on a page, fully inside it
       startEdit(hit ? { id: hit.id, x: hit.x, y: hit.y, w: hit.w, size: hit.size, color: hit.color, text: hit.text, orig: hit }
-        : { id: crypto.randomUUID(), x: r2(w.x), y: r2(w.y), w: 300, size: S.current.textSize, color: S.current.textColor, text: "", orig: null });
+        : { id: crypto.randomUUID(), x: r2(at.x), y: r2(at.y), w: 300, size: S.current.textSize, color: S.current.textColor, text: "", orig: null });
       return;
     }
 
@@ -499,9 +572,11 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
       scheduleLive();
       return;
     }
+    const su = SU.current; let rect: Rect | undefined;
+    if (su) { const pi = pageAt(su.n, w.x, w.y); if (pi < 0) return; rect = pageRect(pi); } // the desk around the pages can't be written on
     const hl = tool === "highlighter", st = S.current;
     cur.current = {
-      id: e.pointerId, start: e.nativeEvent.timeStamp,
+      id: e.pointerId, start: e.nativeEvent.timeStamp, rect,
       stroke: { id: crypto.randomUUID(), tool: hl ? "highlighter" : "pen", color: hl ? st.hlColor : st.penColor, width: hl ? st.hlWidth : st.penWidth, t0: Date.now(), simulatePressure: t !== "pen", points: [] },
     };
     addPoints(e); armHold(e); scheduleLive();
@@ -531,10 +606,15 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     const d = drag.current;
     if (d && e.pointerId === d.id) {
       const w = worldOf(e);
+      const su = SU.current, sel = selRef.current, prevK = d.k;
       if (d.kind === "move") { d.dx = w.x - d.start.x; d.dy = w.y - d.start.y; }
       else {
         const vx = d.hx - d.ax, vy = d.hy - d.ay, den = vx * vx + vy * vy || 1;
         d.k = Math.min(30, Math.max(0.05, ((w.x - d.ax) * vx + (w.y - d.ay) * vy) / den));
+      }
+      if (su && sel) { // on a template, a selection can't be moved or scaled off the pages
+        const outer = pagesBounds(su.n), nb = xformBox(sel.box, d);
+        if (!inside(nb, outer)) { if (d.kind === "move") { const sh = shiftInto(nb, outer); d.dx += sh.dx; d.dy += sh.dy; } else d.k = prevK; }
       }
       scheduleLive();
       return;
@@ -624,7 +704,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   return (
     <div className="ink-root">
       <AudioBar recs={recs} audio={audio} onStart={startRecording} onStop={stopRecording} onDelete={removeRec} onError={onError} />
-      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} plugin={{ tools: plugins.tools(), buttons: plugins.buttons(), hasCommands: plugins.commands().length > 0, onButton: (p, id) => runPlugin(() => plugins.clickButton(p, id)), onCommands: runCommands }} />
+      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} dark={dark} tpl={{ pages: setup?.n ?? 0, canRemove: lastPageEmpty(), onPick: pickTpl, onAdd: addPage, onRemove: removePage }} plugin={{ tools: plugins.tools(), buttons: plugins.buttons(), hasCommands: plugins.commands().length > 0, onButton: (p, id) => runPlugin(() => plugins.clickButton(p, id)), onCommands: runCommands }} />
       <input ref={fileEl} type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" multiple hidden
         onChange={(e) => { [...(e.target.files ?? [])].forEach((f) => addFile(f)); e.target.value = ""; }} />
       <div className="ink-wrap" ref={wrap}
@@ -641,7 +721,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
           onPointerLeave={() => { hover.current = null; scheduleLive(); }} onContextMenu={(e) => e.preventDefault()} />
         {editing && (
           <textarea ref={taRef} className="ink-text" rows={1} spellCheck={false} value={editing.text} aria-label="Text box"
-            style={{ left: (editing.x - c0.x) * c0.zoom, top: (editing.y - c0.y) * c0.zoom, width: editing.w * c0.zoom, fontSize: editing.size * c0.zoom, color: editing.color }}
+            style={{ left: (editing.x - c0.x) * c0.zoom, top: (editing.y - c0.y) * c0.zoom, width: editing.w * c0.zoom, fontSize: editing.size * c0.zoom, color: editing.color, ...(dark ? { background: "rgba(45,45,47,.92)" } : {}) }}
             onChange={(e) => { editRef.current = { ...editRef.current!, text: e.target.value }; setEditing(editRef.current); }}
             onBlur={finishEdit}
             onKeyDown={(e) => { if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key === "Enter")) { e.preventDefault(); finishEdit(); } }} />
@@ -650,8 +730,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
           <button aria-label="Zoom out" onClick={() => step(1 / 1.25)}>−</button>
           <span>{zoomPct}%</span>
           <button aria-label="Zoom in" onClick={() => step(1.25)}>+</button>
-          <button onClick={() => fit()}>Fit all</button>
-          <button onClick={() => setCam(0, 0, 1)}>Origin</button>
+          <button onClick={() => fit()}>{setup ? "Fit page" : "Fit all"}</button>
+          {!setup && <button onClick={() => setCam(0, 0, 1)}>Origin</button>}
           {showPerf && <span ref={statEl} className="perf" />}
         </div>
       </div>

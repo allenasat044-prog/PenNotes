@@ -12,6 +12,7 @@ import { search } from "./vault/search";
 import type { TreeNode } from "./vault/types";
 import NoteView from "./NoteView";
 import { useDialogs } from "./ui/Dialogs";
+import { DEFAULT_TEMPLATE } from "./templates/catalog";
 import { COLORS, Segs, Star, TagChips, dirOf, timeAgo } from "./ui/LibraryView";
 import { flushAll, runEditor } from "./flushRegistry";
 
@@ -117,9 +118,14 @@ export default function App() {
     setDir(dirOf(path));
     setOpen({ name: path.slice(path.lastIndexOf("/") + 1, -NOTE_EXT.length), path, kind: "note" });
   };
-  const newNote = () => {
+  const newNote = async () => {
     if (!vault) return;
-    run(async () => { const p = await vault.createNote(dir); await lib?.refreshPath(p); openNote(p); });
+    let last: string | null = null;
+    try { last = localStorage.getItem("pen.lastTemplate"); } catch { /* ignore */ }
+    const t = await dlg.pickTemplate("New note: choose a page", last ?? DEFAULT_TEMPLATE, "Create note", true); // "" = unlimited blank canvas, null = cancelled
+    if (t === null) return;
+    try { localStorage.setItem("pen.lastTemplate", t); } catch { /* ignore */ }
+    run(async () => { const p = await vault.createNote(dir, "Untitled", t ? { t, n: 1 } : null); await lib?.refreshPath(p); openNote(p); });
   };
   /** Whole-vault operations must not race with a note that is still saving: close the open note and wait for its final save. */
   const quiet = async () => {
@@ -292,7 +298,7 @@ export default function App() {
       </aside>
       <main className="main">
         {open ? (
-          <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} choose={dlg.choose} plugins={plugins!} />
+          <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} choose={dlg.choose} confirm={dlg.confirm} pickTemplate={dlg.pickTemplate} plugins={plugins!} />
         ) : view.k === "plugins" && plugins ? (
           <>
             {notice && <p className="notice" role="status">{notice}</p>}

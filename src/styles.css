@@ -84,3 +84,13 @@ mark{background:rgba(255,212,59,.55);color:inherit;border-radius:2px;padding:0 1
 .plugin p{margin:6px 0;color:var(--mute)}.perms{display:flex;flex-direction:column;gap:2px;font-size:.85rem;margin:6px 0}.perms code{background:var(--bg);padding:0 5px;border-radius:4px}
 .plugin .logs{font:12px/1.4 ui-monospace,Menlo,monospace;color:var(--mute);background:var(--bg);padding:6px 8px;border-radius:6px;white-space:pre-wrap;user-select:text;-webkit-user-select:text;max-height:110px;overflow:auto}
 .plugin .row{margin-top:8px}
+.dlg.wide{width:min(680px,92vw)}
+.tpl-scroll{max-height:min(62vh,560px);overflow-y:auto;padding-right:6px}
+.tpl-scroll h4{margin:12px 0 8px;font-size:.8rem;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.04em}.tpl-scroll section:first-child h4{margin-top:0}
+.tpl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px}
+.tpl{position:relative;display:flex;flex-direction:column;gap:6px;cursor:pointer;border:2px solid transparent;border-radius:8px;padding:6px}
+.tpl input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}.tpl:focus-within{outline:2px solid var(--acc);outline-offset:1px}
+.tpl.on{border-color:var(--acc);background:var(--bg)}
+.tpl-img{display:block;width:100%;aspect-ratio:794/1123;object-fit:cover;border:1px solid var(--line);border-radius:3px;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+.tpl-blank{background:#fbfcfd radial-gradient(circle,#9aa6b2 1px,transparent 1.5px) 0 0/10px 10px}
+.tpl-name{font-size:.8rem;text-align:center;overflow-wrap:anywhere}

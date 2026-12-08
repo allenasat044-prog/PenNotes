@@ -10,6 +10,8 @@ export interface Stroke {
   points: StrokePoint[];
 }
 export interface View { x: number; y: number; zoom: number }
+/** A note on template pages: template id + number of A4 pages stacked top to bottom. No setup = the unlimited canvas. */
+export interface PageSetup { t: string; n: number }
 /** A note is one infinite page; `pages` stays an array for PDF import (Stage 7). */
 export interface Page { id: string; strokes: Stroke[] }
 /** Compact on-disk stroke (v2). `p` = base64 of zig-zag varint deltas of x*100, y*100, pressure*1000, t per point. */
@@ -24,8 +26,8 @@ export type Item = TextItem | ImageItem | PdfPageItem;
  *  stroke.t0 + point.t - startedAt. `open` = still being recorded / not finalised (set while recording, cleared on stop or recovery). */
 export interface Recording { id: string; src: string; startedAt: number; durationMs: number; open?: true }
 /** Snapshot file `<Title>.note.json` (v2). Journal lines in `<Title>.note.journal` with q > seq are replayed on open. */
-export interface NoteFileV2 { version: 2; id: string; createdAt: number; updatedAt: number; seq: number; view?: View; pages: { id: string; strokes: StrokeRec[]; items?: Item[]; recordings?: Recording[] }[] }
-export interface JournalLine { q: number; a?: StrokeRec[]; r?: string[]; ia?: Item[]; ir?: string[]; ra?: Recording[]; rr?: string[]; v?: View }
+export interface NoteFileV2 { version: 2; id: string; createdAt: number; updatedAt: number; seq: number; view?: View; pages: { id: string; strokes: StrokeRec[]; items?: Item[]; recordings?: Recording[]; setup?: PageSetup }[] }
+export interface JournalLine { q: number; a?: StrokeRec[]; r?: string[]; ia?: Item[]; ir?: string[]; ra?: Recording[]; rr?: string[]; v?: View; pg?: PageSetup | null }
 /** Legacy v1 file (Stages 1-4): full stroke objects. Still readable; rewritten as v2 on first save. */
 export interface NoteDoc {
   version: 1;
