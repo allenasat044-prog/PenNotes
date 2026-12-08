@@ -55,7 +55,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: macos-latest
+            os: macos-14
             flag: --mac
           - name: Windows
             os: windows-latest
@@ -95,6 +95,9 @@ jobs:
   release:
     name: Publish release
     needs: [test, build]
+    # Still publish when one platform's build failed (for example GitHub could not provide a macOS machine);
+    # the release notes then say which installer is missing.
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -102,26 +105,37 @@ jobs:
           path: installers
           pattern: installers-*
           merge-multiple: true
-      - name: Checksums
+      - name: Release notes and checksums
         run: |
+          if [ -z "$(ls -A installers 2>/dev/null)" ]; then echo "No installers were built, nothing to release."; exit 1; fi
           cd installers
           sha256sum * > SHA256SUMS.txt
           ls -la
+          cd ..
+          {
+            echo 'Automatic build of the latest commit on `main`.'
+            echo
+            echo '| system | file |'
+            echo '|---|---|'
+            echo '| macOS (Apple silicon) | `PenNotes-<version>-mac-arm64.dmg` |'
+            echo '| macOS (Intel) | `PenNotes-<version>-mac-x64.dmg` |'
+            echo '| Windows | `PenNotes-<version>-win-x64.exe` (installer) or `...-win-x64.zip` (no install) |'
+            echo '| Linux | `PenNotes-<version>-linux-x86_64.AppImage` (make it executable) or `...-linux-x64.tar.gz` |'
+            echo
+            echo 'These builds are not code-signed yet. macOS: right-click the app > Open the first time (or run `xattr -cr /Applications/PenNotes.app`). Windows: SmartScreen > More info > Run anyway.'
+            for pair in "dmg:macOS" "exe:Windows" "AppImage:Linux"; do
+              ext="${pair%%:*}"; os="${pair##*:}"
+              if ! ls installers/*."$ext" >/dev/null 2>&1; then
+                echo
+                echo "> **The $os installer is missing from this release** because its build job failed. Re-run that job from the Actions tab."
+              fi
+            done
+          } > notes.md
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.test.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: PenNotes ${{ needs.test.outputs.version }}
           generate_release_notes: true
-          body: |
-            Automatic build of the latest commit on `main`.
-
-            | system | file |
-            |---|---|
-            | macOS (Apple silicon) | `PenNotes-…-mac-arm64.dmg` |
-            | macOS (Intel) | `PenNotes-…-mac-x64.dmg` |
-            | Windows | `PenNotes-…-win-x64.exe` (installer) or `…-win-x64.zip` (no install) |
-            | Linux | `PenNotes-…-linux-x86_64.AppImage` (make it executable) or `…-linux-x64.tar.gz` |
-
-            These builds are not code-signed yet. macOS: right-click the app > Open the first time (or run `xattr -cr /Applications/PenNotes.app`). Windows: SmartScreen > More info > Run anyway.
+          body_path: notes.md
           files: installers/*
