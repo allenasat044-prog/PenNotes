@@ -13,7 +13,7 @@ Your notes are plain files in a folder you choose (the "vault"); there is no acc
 7. [Where your data lives](#where-your-data-lives)
 8. [Project layout](#project-layout)
 9. [Tests](#tests)
-10. [Building an installer](#building-an-installer)
+10. [Releases and installers](#releases-and-installers)
 11. [Project status and what is missing](#project-status-and-what-is-missing)
 
 ## Features
@@ -126,8 +126,45 @@ node scripts/test-backup.cjs
 ```
 All suites except `test-backup.cjs` (needs Electron) run in plain Node.
 
-## Building an installer
-`npm run dist` uses electron-builder (AppImage on Linux, dmg on macOS, NSIS on Windows) into `release/`. There is no app icon, code signing or notarisation yet, so macOS shows an "unidentified developer" warning, and a signed build needs the microphone entitlement (`com.apple.security.device.audio-input`).
+## Releases and installers
+
+### Download
+Every update of the `main` branch produces a new release on the repository's **Releases** page (tag `v<major>.<minor>.<build number>`, for example `v0.1.42`):
+
+| system | file |
+|---|---|
+| macOS, Apple silicon (M1 and newer) | `PenNotes-<version>-mac-arm64.dmg` |
+| macOS, Intel | `PenNotes-<version>-mac-x64.dmg` |
+| Windows | `PenNotes-<version>-win-x64.exe` (installer) or `…-win-x64.zip` (no install) |
+| Linux | `PenNotes-<version>-linux-x86_64.AppImage` or `…-linux-x64.tar.gz` |
+
+`SHA256SUMS.txt` is attached to every release. The builds are **not code-signed yet**, so the first start needs one extra step:
+- **macOS:** drag PenNotes to Applications, then right-click it > Open > Open. If macOS says the app is damaged, run `xattr -cr /Applications/PenNotes.app` once.
+- **Windows:** SmartScreen > More info > Run anyway.
+- **Linux:** `chmod +x PenNotes-*.AppImage`, then run it. (Ubuntu 22.04 and newer may need `libfuse2`.)
+
+### How the automatic release works
+`.github/workflows/release.yml` runs on every push to `main` (pushes that only change `*.md` files or `docs/` are skipped) and when you press **Run workflow** under the repository's **Actions** tab:
+1. **test:** `npm ci`, TypeScript check and all test suites on Linux. If anything fails, no release is made.
+2. **build:** macOS, Windows and Linux are built in parallel with electron-builder.
+3. **release:** the installers are collected, checksums are added and a GitHub Release is created with automatic release notes.
+
+The version number comes from `package.json` (`major.minor`) plus the workflow run number, and is only written into the built app, so you never edit it for a release. To start a new line such as 0.2.x or 1.0.x, change `version` in `package.json`.
+
+One repository setting to check once: **Settings > Actions > General > Workflow permissions** must allow workflows to create releases ("Read and write permissions"). The workflow also asks for `contents: write` itself.
+
+### Building on your own computer
+```
+npm run dist:mac
+npm run dist:win
+npm run dist:linux
+```
+Each builds only for the system you run it on (Windows installers need Windows, macOS ones need a Mac) and writes into `release/`. `npm run dist` builds for the current system.
+
+### Still to do for a professional release
+- **Code signing and notarisation (macOS):** needs an Apple Developer account (99 USD a year). Then add the certificate and an app-specific password as repository secrets, remove `"identity": null` from `package.json` and set `hardenedRuntime`. `build/entitlements.mac.plist` already contains the microphone entitlement.
+- **Windows signing:** needs a code-signing certificate (or Azure Trusted Signing).
+- **Auto-update:** electron-updater, which needs signed builds to be reliable.
 
 ## Project status and what is missing
 
@@ -138,14 +175,14 @@ These are honest estimates, not measurements.
 |---|---|---|
 | Core note-taking features (ink, canvas, text, images, undo, templates, PDF, audio, library, search, export, backup, plugins) | about 90 % | everything on the feature list exists and passes its automated tests |
 | Polish and settings (Settings page, themes, shortcuts, gestures, icons) | about 70 % | Settings page, theme switch, custom shortcuts, finger-writes, pressure feel, icons, full-screen mode done; no pressure-curve graph, tilt, double-tap or scribble gestures |
-| Release engineering (icon, signing, notarisation, auto-update, installers) | about 15 % | `npm run dist` is configured but never run |
+| Release engineering (icon, signing, notarisation, auto-update, installers) | about 60 % | app icon, installers for macOS / Windows / Linux and the automatic GitHub release are done; Linux packaging was run and started; signing, notarisation and auto-update are not |
 | Testing on real hardware (real pen, microphone, Mac dialogs, other computers) | about 40 % | you tested the pen and Mac; microphone, backup on a second computer and the installer are still untested |
-| **Overall: finished app you can hand to other people** | **about 78 %** | roughly 90 % for features, held back by release work and remaining device testing |
+| **Overall: finished app you can hand to other people** | **about 84 %** | roughly 90 % for features, held back by release work and remaining device testing |
 
 ### Missing or weak, most important first
 1. **Real-device testing still open:** microphone and macOS permission prompt, Finder drag-and-drop, native Save/Open dialogs, restoring a backup on a second computer, a built installer.
 2. **More settings:** default pen colour and width, tilt, double-tap and scribble gestures, a drawn pressure-curve editor, remappable non-letter shortcuts.
-3. **Release:** app icon, code signing and notarisation, hardened-runtime entitlements (microphone), auto-update, a content-security policy for the main window, bundling/minifying `electron/*.cjs`, a built and tested installer.
+3. **Release:** code signing and notarisation (macOS and Windows), auto-update, a content-security policy for the main window, minifying `electron/*.cjs`. The Windows and macOS installers are built by the workflow but nobody has run them yet.
 4. **Plugins:** no CPU limit (a plugin stuck in an endless loop can freeze the app), no plugin settings screen, no shortcuts for plugin tools, no access to items/PDF/audio.
 5. **Templates:** one template per note (no per-page template), no A5/Letter or landscape, no recolouring of old ink when switching light/dark paper, no template pictures in the library.
 6. **Ink editing:** no copy/paste/duplicate of a selection, no rotate or non-uniform scale, no rectangle/triangle snapping, selection is lost on undo, undo history is lost when you leave the note, the eraser ignores text and images.
@@ -159,4 +196,4 @@ These are honest estimates, not measurements.
 14. **Accessibility and languages:** English only, keyboard-only use of the canvas is limited.
 
 ### Suggested order for the rest of Stage 12
-Plugin CPU limits, copy/paste of a selection and PDF page editing, then icon and installer build, then signing and notarisation.
+Check the first automatic release on all three systems, then plugin CPU limits, copy/paste of a selection and PDF page editing, then signing and notarisation.

@@ -9,7 +9,10 @@
     "build": "tsc --noEmit && vite build",
     "app": "npm run build && electron .",
     "app:dev": "concurrently -k -n vite,app \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_URL=http://localhost:5173 electron .\"",
-    "dist": "npm run build && electron-builder"
+    "dist": "npm run build && electron-builder",
+    "dist:mac": "npm run build && electron-builder --mac --publish never",
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --publish never"
   },
   "dependencies": {
     "fflate": "^0.8.3",
@@ -32,38 +35,92 @@
     "wait-on": "^9.5.1"
   },
   "description": "Local-first pressure-sensitive note taking",
-  "author": "PenNotes",
+  "author": {
+    "name": "PenNotes",
+    "email": "allenasat044@users.noreply.github.com"
+  },
   "main": "electron/main.cjs",
   "build": {
     "appId": "com.pennotes.app",
     "productName": "PenNotes",
+    "copyright": "Copyright © PenNotes",
     "files": [
       "dist/**",
       "electron/**",
-      "package.json"
+      "package.json",
+      "!node_modules/**",
+      "node_modules/fflate/**"
     ],
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
-    "linux": {
-      "target": [
-        "AppImage"
-      ],
-      "category": "Office"
-    },
+    "artifactName": "PenNotes-${version}-${os}-${arch}.${ext}",
     "mac": {
       "target": [
-        "dmg"
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
       ],
       "category": "public.app-category.productivity",
+      "identity": null,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "PenNotes records audio so you can replay your notes with the lecture."
       }
     },
     "win": {
       "target": [
-        "nsis"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Office",
+      "maintainer": "PenNotes <allenasat044@users.noreply.github.com>",
+      "executableName": "pennotes"
     }
-  }
+  },
+  "homepage": "https://github.com/allenasat044-prog/PenNotes"
 }
