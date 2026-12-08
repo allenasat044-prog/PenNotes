@@ -1,12 +1,13 @@
 import type { VaultAdapter } from "./adapter";
-import type { Item, JournalLine, NoteDoc, NoteFileV2, Recording, Stroke, StrokeRec, View } from "./types";
+import type { Item, JournalLine, NoteDoc, NoteFileV2, PageSetup, Recording, Stroke, StrokeRec, View } from "./types";
+import { normalizeSetup } from "../templates/pages";
 import { encodeStroke, lazyStroke } from "./codec";
 import { journalPath } from "./paths";
 
 export type SaveStatus = "saved" | "saving" | "unsaved";
 export interface SessionHooks { onStatus?(s: SaveStatus): void; onError?(msg: string): void }
 export interface SessionOpts { flushMs?: number; compactLines?: number; compactBytes?: number }
-export interface OpenInfo { strokes: Stroke[]; items: Item[]; recordings: Recording[]; view?: View }
+export interface OpenInfo { strokes: Stroke[]; items: Item[]; recordings: Recording[]; view?: View; setup: PageSetup | null }
 /** One undoable edit. Strokes and items are immutable: an edit removes old objects and adds new ones (an item may keep its id). */
 export type Op = { removed: Stroke[]; added: Stroke[]; removedItems?: Item[]; addedItems?: Item[] };
 
@@ -27,6 +28,7 @@ export class NoteSession {
   private seq = 0;
   private snapSeq = 0;
   private view?: View;
+  private setup: PageSetup | null = null;
   private pending: JournalLine[] = [];
   private pendingView?: View;
   private jLines = 0;
@@ -58,6 +60,7 @@ export class NoteSession {
       for (const rec of pg?.strokes ?? []) { const s = lazyStroke(rec); this.strokes.set(s.id, s); }
       for (const it of pg?.items ?? []) this.items.set(it.id, it);
       for (const r of pg?.recordings ?? []) this.recs.set(r.id, r);
+      this.setup = normalizeSetup(pg?.setup);
     } else if (raw.version === 1) {
       const pg = raw.pages?.[0];
       this.meta = { id: raw.id, createdAt: raw.createdAt, pageId: pg?.id ?? uid() };
@@ -79,7 +82,7 @@ export class NoteSession {
       if (replayed || torn) await this.compactNow(); // fold recovered edits into a clean snapshot, then drop the journal
       else await this.fs.remove(this.jpath).catch(() => {});
     }
-    return { strokes: [...this.strokes.values()], items: [...this.items.values()], recordings: [...this.recs.values()], view: this.view };
+    return { strokes: [...this.strokes.values()], items: [...this.items.values()], recordings: [...this.recs.values()], view: this.view, setup: this.setup };
   }
 
   private apply(j: JournalLine) {
@@ -90,6 +93,7 @@ export class NoteSession {
     for (const id of j.rr ?? []) this.recs.delete(id);
     for (const r of j.ra ?? []) this.recs.set(r.id, r);
     if (j.v) this.view = j.v;
+    if (j.pg !== undefined) this.setup = normalizeSetup(j.pg);
   }
 
   /** Record one edit (the canvas calls this after every draw/erase/move/undo/redo). */
@@ -116,6 +120,14 @@ export class NoteSession {
     if (c.remove?.length) { line.rr = c.remove; for (const id of c.remove) this.recs.delete(id); }
     if (c.add?.length) { line.ra = c.add; for (const r of c.add) this.recs.set(r.id, r); }
     this.pending.push(line);
+    this.hooks.onStatus?.("unsaved");
+    this.schedule(this.o.flushMs);
+  }
+  /** Choose the template / page count (null = unlimited canvas). Not part of undo, like recordings. */
+  setPageSetup(s: PageSetup | null) {
+    if (this.closed) return;
+    this.setup = normalizeSetup(s);
+    this.pending.push({ q: ++this.seq, pg: this.setup });
     this.hooks.onStatus?.("unsaved");
     this.schedule(this.o.flushMs);
   }
@@ -162,7 +174,7 @@ export class NoteSession {
   private async compactNow() {
     const strokes: StrokeRec[] = [...this.strokes.values()].map(encodeStroke);
     const seq = this.seq;
-    const file: NoteFileV2 = { version: 2, id: this.meta.id, createdAt: this.meta.createdAt, updatedAt: Date.now(), seq, ...(this.view ? { view: this.view } : {}), pages: [{ id: this.meta.pageId, strokes, ...(this.items.size ? { items: [...this.items.values()] } : {}), ...(this.recs.size ? { recordings: [...this.recs.values()] } : {}) }] };
+    const file: NoteFileV2 = { version: 2, id: this.meta.id, createdAt: this.meta.createdAt, updatedAt: Date.now(), seq, ...(this.view ? { view: this.view } : {}), pages: [{ id: this.meta.pageId, strokes, ...(this.items.size ? { items: [...this.items.values()] } : {}), ...(this.recs.size ? { recordings: [...this.recs.values()] } : {}), ...(this.setup ? { setup: this.setup } : {}) }] };
     await this.fs.write(this.path, JSON.stringify(file));
     this.snapSeq = seq;
     await this.fs.remove(this.jpath).catch(() => {}); // if this fails the journal is harmless: replay skips q <= seq

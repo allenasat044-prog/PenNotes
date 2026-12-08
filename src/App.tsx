@@ -12,6 +12,9 @@ import { search } from "./vault/search";
 import type { TreeNode } from "./vault/types";
 import NoteView from "./NoteView";
 import { useDialogs } from "./ui/Dialogs";
+import { DEFAULT_TEMPLATE, TEMPLATES } from "./templates/catalog";
+import SettingsView from "./ui/SettingsView";
+import { getPrefs } from "./prefs";
 import { COLORS, Segs, Star, TagChips, dirOf, timeAgo } from "./ui/LibraryView";
 import { flushAll, runEditor } from "./flushRegistry";
 
@@ -19,7 +22,7 @@ const webSupported = "showDirectoryPicker" in window;
 const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e7 ? 2 : 1)} MB`;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 
-type View = { k: "folder" } | { k: "all" } | { k: "fav" } | { k: "tag"; tag: string } | { k: "plugins" };
+type View = { k: "folder" } | { k: "all" } | { k: "fav" } | { k: "tag"; tag: string } | { k: "plugins" } | { k: "settings" };
 
 function Tree({ nodes, current, colors, onFolder, onNote }: { nodes: TreeNode[]; current: string; colors: Record<string, { color?: string }>; onFolder: (p: string) => void; onNote: (n: TreeNode) => void }) {
   return (
@@ -117,9 +120,18 @@ export default function App() {
     setDir(dirOf(path));
     setOpen({ name: path.slice(path.lastIndexOf("/") + 1, -NOTE_EXT.length), path, kind: "note" });
   };
-  const newNote = () => {
+  const newNote = async () => {
     if (!vault) return;
-    run(async () => { const p = await vault.createNote(dir); await lib?.refreshPath(p); openNote(p); });
+    let last: string | null = null;
+    try { last = localStorage.getItem("pen.lastTemplate"); } catch { /* ignore */ }
+    const pref = getPrefs((id) => TEMPLATES.some((x) => x.id === id)).defaultTemplate; // Settings: "ask", "" (blank) or a template id
+    let t: string | null;
+    if (pref === "ask") {
+      t = await dlg.pickTemplate("New note: choose a page", last ?? DEFAULT_TEMPLATE, "Create note", true); // "" = unlimited blank canvas, null = cancelled
+      if (t === null) return;
+      try { localStorage.setItem("pen.lastTemplate", t); } catch { /* ignore */ }
+    } else t = pref;
+    run(async () => { const p = await vault.createNote(dir, "Untitled", t ? { t, n: 1 } : null); await lib?.refreshPath(p); openNote(p); });
   };
   /** Whole-vault operations must not race with a note that is still saving: close the open note and wait for its final save. */
   const quiet = async () => {
@@ -287,12 +299,15 @@ export default function App() {
           {window.pen && <button onClick={restore}>Restore from backup…</button>}
           <button onClick={cleanup}>Clean up unused files…</button>
           <button className={!open && view.k === "plugins" ? "on" : ""} onClick={() => goView({ k: "plugins" })}>Plugins…</button>
+          <button className={!open && view.k === "settings" ? "on" : ""} onClick={() => goView({ k: "settings" })}>Settings…</button>
           <button onClick={() => changeVault().catch((e) => setError(msg(e)))}>Change notes folder…</button>
         </div>
       </aside>
       <main className="main">
         {open ? (
-          <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} choose={dlg.choose} plugins={plugins!} />
+          <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} choose={dlg.choose} confirm={dlg.confirm} pickTemplate={dlg.pickTemplate} plugins={plugins!} />
+        ) : view.k === "settings" ? (
+          <SettingsView confirm={dlg.confirm} />
         ) : view.k === "plugins" && plugins ? (
           <>
             {notice && <p className="notice" role="status">{notice}</p>}

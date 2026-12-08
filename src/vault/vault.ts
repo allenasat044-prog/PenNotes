@@ -1,5 +1,5 @@
 import type { VaultAdapter } from "./adapter";
-import type { NoteFileV2, TreeNode } from "./types";
+import type { NoteFileV2, PageSetup, TreeNode } from "./types";
 import { NOTE_EXT, journalPath } from "./paths";
 import { NoteSession } from "./noteStore";
 
@@ -11,9 +11,9 @@ const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")
 const join = (a: string, b: string) => (a ? `${a}/${b}` : b);
 const uid = () => crypto.randomUUID();
 
-export function newNote(): NoteFileV2 {
+export function newNote(setup?: PageSetup | null): NoteFileV2 {
   const now = Date.now();
-  return { version: 2, id: uid(), createdAt: now, updatedAt: now, seq: 0, pages: [{ id: uid(), strokes: [] }] };
+  return { version: 2, id: uid(), createdAt: now, updatedAt: now, seq: 0, pages: [{ id: uid(), strokes: [], ...(setup ? { setup } : {}) }] };
 }
 
 /** Note title = file name (without .note.json). One file per note. */
@@ -37,9 +37,9 @@ export class Vault {
     return path;
   }
 
-  async createNote(dir: string, title = "Untitled") {
+  async createNote(dir: string, title = "Untitled", setup?: PageSetup | null) {
     const path = await this.unique(dir, title, NOTE_EXT);
-    await this.fs.write(path, JSON.stringify(newNote()));
+    await this.fs.write(path, JSON.stringify(newNote(setup)));
     return path;
   }
   async createFolder(dir: string, name = "New folder") {

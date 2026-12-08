@@ -50,6 +50,7 @@ Pen tools you register appear in the toolbar; they receive pointer events but dr
 `Install the example plugins` writes three into your vault: **Laser pointer** (overlay only), **Straight line tool** (overlay preview + `addStrokes`), **SVG export** (export format + command + `note.strokes`). Read their `main.js` as templates.
 
 ## Notes
+- On a note that uses a page template, `note.addStrokes` pulls every stroke onto the page its first point is on (points outside that page are clamped to its edge).
 - Plugin approvals are stored on this computer, not in the vault: a backup restored on another computer asks again.
 - Plugins travel with the vault and its backups; their files are visible to anyone with the vault.
 - A command or export that takes more than 15 seconds is cancelled.
