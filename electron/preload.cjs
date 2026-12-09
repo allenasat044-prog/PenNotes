@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("pen", {
     remove: (r, p) => inv("fs:remove", r, p), move: (r, a, b) => inv("fs:move", r, a, b),
   },
   ensureMic: () => inv("mic:ensure"),
+  clipboardWrite: (text) => inv("clip:write", text),
   backup: { create: () => inv("backup:create"), restore: () => inv("backup:restore"),
     onProgress: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on("backup:progress", h); return () => ipcRenderer.removeListener("backup:progress", h); } },
   saveFile: (name, bytes) => inv("export:save", name, bytes),

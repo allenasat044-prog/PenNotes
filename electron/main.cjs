@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session, systemPreferences } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session, systemPreferences, clipboard } = require("electron");
 const path = require("path");
 const fs = require("fs/promises");
 const fsSync = require("fs");
@@ -70,6 +70,8 @@ ipcMain.handle("fs:appendBytes", async (_e, r, p, data) => {
   try { await h.writeFile(Buffer.from(data)); await h.sync(); } finally { await h.close(); }
 });
 // Microphone: only our own window may use it; macOS asks the user the first time.
+// the canvas puts a short marker on the system clipboard when you copy a selection, so paste knows it is ours
+ipcMain.handle("clip:write", (_e, text) => { if (typeof text === "string" && text.length < 200) clipboard.writeText(text); });
 ipcMain.handle("mic:ensure", async () => {
   if (process.platform !== "darwin") return true;
   const st = systemPreferences.getMediaAccessStatus("microphone");
@@ -194,7 +196,9 @@ function buildMenu() {
     { label: "Edit", submenu: [
       { label: "Undo", accelerator: "CmdOrCtrl+Z", click: send("undo") },
       { label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: send("redo") },
-      { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" },
+      { type: "separator" },
+      { label: "Cut", accelerator: "CmdOrCtrl+X", click: send("cut") }, { label: "Copy", accelerator: "CmdOrCtrl+C", click: send("copy") }, { role: "paste" },
+      { label: "Select All", accelerator: "CmdOrCtrl+A", click: send("select-all") },
     ] },
     { label: "View", submenu: [{ role: "togglefullscreen" }, ...(app.isPackaged ? [] : [{ role: "reload" }, { role: "toggleDevTools" }])] },
     { role: "windowMenu" },

@@ -113,3 +113,7 @@ body.focus-mode .ink-wrap{border-radius:4px}
 .keycap{display:inline-block;min-width:32px;text-align:center;padding:2px 8px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--paper);font-family:ui-monospace,Menlo,monospace}
 .set-row .keycap.wait{border-color:var(--acc);color:var(--acc)}
 .set-row .seg button[aria-pressed=true]{background:var(--acc);color:var(--accink)}
+.ico-count{margin-left:6px;font-size:.78rem;font-weight:600}
+.toolbar>button.ico:disabled{opacity:.4}
+.ink-text-grip{position:absolute;z-index:6;width:10px;cursor:ew-resize;border-radius:5px;background:var(--acc);opacity:.55;touch-action:none}
+.ink-text-grip:hover,.ink-text-grip:active{opacity:.95}

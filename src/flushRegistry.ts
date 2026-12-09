@@ -6,7 +6,7 @@ export const registerPreFlush = (f: () => void | Promise<void>) => { pre = f; re
 export const flushAll = async () => { await pre?.(); await (fn ? fn() : undefined); };
 
 // Menu/keyboard undo & redo are routed to the open note's canvas through this.
-type Editor = { undo(): void; redo(): void };
+type Editor = { undo(): void; redo(): void; cut(): void; copy(): void; selectAll(): void };
 let editor: Editor | null = null;
 export const registerEditor = (e: Editor) => { editor = e; return () => { if (editor === e) editor = null; }; };
-export const runEditor = (cmd: "undo" | "redo") => editor?.[cmd]();
+export const runEditor = (cmd: "undo" | "redo" | "cut" | "copy" | "selectAll") => editor?.[cmd]();

@@ -187,9 +187,10 @@ export default function App() {
   // main process asks us to save before the window closes
   useEffect(() => window.pen?.onMenu(async (cmd) => { if (cmd === "flush") { await flushAll(); await libRef.current?.flush(); await pluginsRef.current?.flush(); window.pen!.flushed(); } }), []);
   useEffect(() => window.pen?.onMenu((cmd) => {
-    if (cmd === "undo" || cmd === "redo") {
-      const a = document.activeElement;
-      if (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) document.execCommand(cmd); else runEditor(cmd);
+    if (cmd === "undo" || cmd === "redo" || cmd === "cut" || cmd === "copy" || cmd === "select-all") {
+      const a = document.activeElement, field = a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement; // typing somewhere: the normal text behaviour
+      if (cmd === "select-all") { if (field) a.select(); else runEditor("selectAll"); }
+      else if (field) document.execCommand(cmd); else runEditor(cmd);
     }
     if (cmd === "new-note") newNote();
     if (cmd === "change-vault") changeVault().catch((e) => setError(msg(e)));

@@ -93,18 +93,18 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
         </>
       )}
       {s.tool === "listen" && <span className="hint">Tap your writing to hear what was said when you wrote it</span>}
-      {s.tool === "lasso" && <button disabled={!selCount} onClick={del}>Delete{selCount ? ` (${selCount})` : ""}</button>}
+      {s.tool === "lasso" && <button className="ico" disabled={!selCount} onClick={del} aria-label="Delete selection" title="Delete the selection (Delete, Backspace or Cmd/Ctrl+X)"><Icon name="trash" />{selCount ? <span className="ico-count">{selCount}</span> : null}</button>}
       {plugin?.buttons.map((b) => <button key={b.plugin + b.id} title={b.title ?? `${b.label} (plugin: ${b.pluginName})`} onClick={() => plugin.onButton(b.plugin, b.id)}>{b.label}</button>)}
       {plugin?.hasCommands && <button onClick={plugin.onCommands} title="Run a command added by a plugin">Commands…</button>}
       <span className="grow" />
       <button className="ico" aria-pressed={focus.on} aria-label={focus.on ? "Leave full-screen writing" : "Full-screen writing"} title={`${focus.on ? "Show the sidebar and title again" : "Hide the sidebar and title bar so the page fills the window"} (${keyLabel(getPrefs().keys.focus)})`} onClick={focus.toggle}><Icon name={focus.on ? "shrink" : "expand"} /></button>
-      <button onClick={tpl.onPick} title="Choose the page template for this note (lined, grid, legal pad, themes) or go back to the unlimited canvas">Template…</button>
-      {tpl.pages > 0 && <button onClick={tpl.onAdd} disabled={tpl.pages >= MAX_PAGES} title="Add another page at the end">+ Page</button>}
-      {tpl.canRemove && <button onClick={tpl.onRemove} title="Remove the last page (only while it is empty)">− Page</button>}
-      <button onClick={onExport} title="Save this note as a PNG image or a PDF">Export…</button>
-      <button onClick={onImage} title="Insert an image or a PDF (or paste / drag one in)">Insert…</button>
-      <button disabled={!canUndo} onClick={undo} title="Undo (Ctrl/Cmd+Z)">Undo</button>
-      <button disabled={!canRedo} onClick={redo} title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
+      <button className="ico" onClick={tpl.onPick} aria-label="Template" title="Template…: choose the page for this note (lined, grid, legal pad, themes) or go back to the unlimited canvas"><Icon name="template" /></button>
+      {tpl.pages > 0 && <button className="ico" onClick={tpl.onAdd} disabled={tpl.pages >= MAX_PAGES} aria-label="Add page" title="Add another page at the end"><Icon name="pageAdd" /></button>}
+      {tpl.canRemove && <button className="ico" onClick={tpl.onRemove} aria-label="Remove last page" title="Remove the last page (only while it is empty)"><Icon name="pageRemove" /></button>}
+      <button className="ico" onClick={onExport} aria-label="Export" title="Export…: save this note as a PNG image or a PDF"><Icon name="export" /></button>
+      <button className="ico" onClick={onImage} aria-label="Insert" title="Insert…: add an image or a PDF (or paste / drag one in)"><Icon name="insert" /></button>
+      <button className="ico" disabled={!canUndo} onClick={undo} aria-label="Undo" title="Undo (Ctrl/Cmd+Z)"><Icon name="undo" /></button>
+      <button className="ico" disabled={!canRedo} onClick={redo} aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)"><Icon name="redo" /></button>
     </div>
   );
 }

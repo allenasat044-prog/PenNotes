@@ -37,7 +37,9 @@ A finite page: you can only write on the page, here the "Haunted house" October 
 ![The Haunted house template page with the toolbar above it](docs/images/screen-template-haunted-house.png)
 
 ## Features
-- **Ink:** pressure-sensitive pen and highlighter (perfect-freehand), eraser (part of stroke / whole stroke), hold-still-to-snap to a line or circle, palm rejection (fingers pan and pinch-zoom, pen and mouse draw), select / move / scale, text boxes, images, undo and redo.
+- **Ink:** pressure-sensitive pen and highlighter (perfect-freehand), eraser (part of stroke / whole stroke), hold-still-to-snap to a line or circle, palm rejection (fingers pan and pinch-zoom, pen and mouse draw), undo and redo.
+- **Precise selection:** the Select tool cuts strokes exactly along your loop. Only the part of a stroke inside the loop is selected; the rest stays where it is. Text boxes and pictures are selected when at least half of them is inside the loop. Move, scale, delete, cut, copy and paste work on that selection, and cutting + moving is one undo step.
+- **Text boxes you can resize:** double-click a text box (or create one) and drag the blue handle on its right edge to set the width; the text wraps to the new width.
 - **Page templates:** 11 Flexcil A4 pages (lined, grid, legal pad in white / yellow / dark, two October themes). A template note is a finite page area: you can only write on the pages. Multiple pages per note.
 - **Infinite canvas:** "Blank" notes have no page edge (zoom 2 % to 800 %), fast with 10,000+ strokes.
 - **PDF:** import PDFs, write on the pages, export the annotated PDF (ink stays vector).
@@ -177,9 +179,9 @@ The first start asks you to pick the notes folder. Other commands:
 
 ## Using the app
 - **New note** asks for a page template (or "Blank, unlimited canvas"), or uses the page you chose in Settings. Your last pick in the picker is remembered.
-- In a note the toolbar has: Pen, Highlighter, Eraser, Select, Text, Listen (icons; hover for the name), colours, widths, Snap shapes, then the full-screen button, **Template…**, **+ Page / - Page**, **Export…**, **Insert…**, Undo, Redo. Plugin tools (for example Laser) appear after Listen.
-- **Template…** changes the template of the current note or goes back to Blank. The app asks first if writing would be hidden or the paper turns light/dark.
-- **Insert…** adds an image or a PDF (you can also paste or drag files in). PDFs cannot be added to a template note.
+- In a note the toolbar is made of icons (hover for the name and shortcut): Pen, Highlighter, Eraser, Select, Text, Listen; then colours, widths and Snap shapes; on the right full-screen, Template, add page, remove page, Export, Insert, Undo and Redo. With the Select tool a trash icon deletes the selection. Plugin tools (for example Laser) appear after Listen.
+- **Template** (the page icon) changes the template of the current note or goes back to Blank. The app asks first if writing would be hidden or the paper turns light/dark.
+- **Insert** (the picture icon) adds an image or a PDF (you can also paste or drag files in). PDFs cannot be added to a template note.
 - **Back up vault to zip…**, **Restore from backup…**, **Clean up unused files…**, **Plugins…**, **Settings…** and **Change notes folder…** are at the bottom of the sidebar.
 - Fingers pan (one) and zoom (two); Space+drag or the middle mouse button pans; the wheel pans; Ctrl/Cmd+wheel zooms.
 
@@ -194,7 +196,11 @@ The letter keys above are the defaults; change them in **Settings… > Keyboard 
 | key | action |
 |---|---|
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y | undo / redo |
-| Delete or Backspace | delete the selection |
+| Delete, Backspace or Ctrl/Cmd+Backspace | delete the selection |
+| Ctrl/Cmd+X | cut the selection (copies it, then deletes it) |
+| Ctrl/Cmd+C | copy the selection |
+| Ctrl/Cmd+V | paste (a little offset from the original; works between notes, and also pastes pictures and text) |
+| Ctrl/Cmd+A | select everything in the note |
 | Esc | clear the selection |
 | Space + drag | pan |
 | Ctrl/Cmd+K | search |
@@ -251,6 +257,7 @@ npx tsx scripts/test-library.ts
 npx tsx scripts/test-plugins.ts
 npx tsx scripts/test-templates.ts
 npx tsx scripts/test-prefs.ts
+npx tsx scripts/test-lasso.ts
 node scripts/test-backup.cjs
 ```
 All suites except `test-backup.cjs` (needs Electron) run in plain Node.

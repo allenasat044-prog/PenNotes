@@ -41,7 +41,7 @@ jobs:
       - run: npx tsc --noEmit
       - name: Test suites
         run: |
-          for t in ink store items pdf audio library plugins templates prefs; do
+          for t in ink store items pdf audio library plugins templates prefs lasso; do
             echo "== $t"
             npx tsx scripts/test-$t.ts
           done

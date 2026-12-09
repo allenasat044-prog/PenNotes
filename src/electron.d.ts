@@ -8,6 +8,7 @@ export interface PenApi {
     remove(root: string, p: string): Promise<void>; move(root: string, a: string, b: string): Promise<void>;
   };
   ensureMic(): Promise<boolean>;
+  clipboardWrite(text: string): Promise<void>;
   backup: {
     create(): Promise<{ path: string; files: number; skipped: number; bytes: number; size: number } | null>;
     restore(): Promise<{ root: string; name: string } | null>;

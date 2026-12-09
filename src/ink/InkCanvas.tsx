@@ -18,13 +18,17 @@ import { artBitmap, artBytes } from "../templates/artwork";
 import { MAX_PAGES, PAGE_H, PAGE_W, clampCamera, clampPoints, clampTo, fitPageCamera, inside, nearestPage, pageAt, pageRect, pageRects, pagesBounds, placeInPages, shiftInto } from "../templates/pages";
 import { StrokeIndex } from "./spatial";
 import { intersects, strokeBounds, type Rect } from "./bounds";
-import { eraseSplit, pointInPoly, strokeHit, transformStroke } from "./edit";
+import { eraseSplit, strokeHit, transformStroke } from "./edit";
 import { hitItem, itemBounds, paintItem, transformItem, type ItemLayer } from "./items";
+import { composeOps, itemMostlyInside, splitByLasso } from "./lassoSplit";
 import { recognize } from "./shapes";
 import Toolbar, { fitPalette, loadSettings, saveSettings, type Settings, type ToolName } from "./Toolbar";
 import { registerEditor, registerPreFlush } from "../flushRegistry";
 import { applyPressure, getPrefs, isDarkTheme, KEY_ACTIONS } from "../prefs";
 
+/** What Copy / Cut put aside (shared by all notes, so you can paste into another note). */
+let clipboard: { id: string; strokes: Stroke[]; items: Item[]; n: number } | null = null;
+const CLIP = "pennotes-clip:";
 const MAX_HIST = 300, ACCENT = "#2554d6";
 const r2 = (n: number) => Math.round(n * 100) / 100;
 type Pt = { x: number; y: number };
@@ -102,6 +106,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const drag = useRef<Drag | null>(null);
   const hidden = useRef<Set<Stroke> | null>(null);
   const selRef = useRef<{ strokes: Stroke[]; items: Item[]; box: Rect } | null>(null);
+  const splitOp = useRef<Op | null>(null); // strokes cut by the lasso, kept apart while selected; undone again if you drop the selection without doing anything
   const [selCount, setSelCount] = useState(0);
   const hover = useRef<Pt | null>(null);
   const hold = useRef<{ ax: number; ay: number; timer: number } | null>(null);
@@ -113,7 +118,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   // history
   const hist = useRef<{ u: Op[]; r: Op[] }>({ u: [], r: [] });
   const [, setVer] = useState(0);
-  const api = useRef<{ undo(): void; redo(): void; del(): void; tool(t: ToolName): void; image(b: Blob, at?: Pt): void; file(f: File, at?: Pt): void; text(t: string): void; finish(): void; stopRec(): Promise<void>; addStrokes(l: Stroke[]): void }>(null!);
+  const api = useRef<{ undo(): void; redo(): void; del(): void; selectAll(): void; copy(): void; cut(): void; dropSelection(): void; tool(t: ToolName): void; image(b: Blob, at?: Pt): void; file(f: File, at?: Pt): void; text(t: string): void; finish(): void; stopRec(): Promise<void>; addStrokes(l: Stroke[]): void }>(null!);
 
   const baseCtx = () => baseEl.current!.getContext("2d")!;
   const liveCtx = () => liveEl.current!.getContext("2d", { desynchronized: true })!;
@@ -210,7 +215,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   };
 
   // ---------- selection + history ----------
-  const setSelection = (list: Stroke[] | null, its: Item[] = []) => {
+  const setSelection = (list: Stroke[] | null, its: Item[] = [], keepSplit = false) => {
+    if (!keepSplit) revertSplit();
     list = list ?? [];
     if (!list.length && !its.length) { selRef.current = null; setSelCount(0); scheduleLive(); return; }
     const rects = [...list.map((s) => strokeBounds(s)), ...its.map((i) => itemBounds(i))];
@@ -232,16 +238,63 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   };
   const commit = (op: Op, indexDone = false) => {
     if (!op.removed.length && !op.added.length && !op.removedItems?.length && !op.addedItems?.length) return;
+    let step = op;
+    const ps = splitOp.current;
+    if (ps) { // the lasso cut some strokes: if this action works on the selected pieces, cut + action are ONE undo step
+      if (op.removed.some((s) => ps.added.includes(s))) { splitOp.current = null; step = composeOps(ps, op); } else revertSplit();
+    }
     if (!indexDone) idxApply(op.removed, op.added, op.removedItems, op.addedItems);
-    hist.current.u.push(op);
+    hist.current.u.push(step);
     if (hist.current.u.length > MAX_HIST) hist.current.u.shift();
     hist.current.r = [];
     onOpRef.current(op); // -> NoteSession journal
     changed();
   };
-  const undo = () => { const op = hist.current.u.pop(); if (!op) return; idxApply(op.added, op.removed, op.addedItems, op.removedItems); hist.current.r.push(op); onOpRef.current({ removed: op.added, added: op.removed, removedItems: op.addedItems, addedItems: op.removedItems }); changed(); };
-  const redo = () => { const op = hist.current.r.pop(); if (!op) return; idxApply(op.removed, op.added, op.removedItems, op.addedItems); hist.current.u.push(op); onOpRef.current(op); changed(); };
+  const revertSplit = () => { // put the strokes the lasso cut back together (exact originals)
+    const op = splitOp.current;
+    if (!op) return;
+    splitOp.current = null;
+    idxApply(op.added, op.removed);
+    onOpRef.current({ removed: op.added, added: op.removed });
+    changed();
+  };
+  const undo = () => { if (splitOp.current) { revertSplit(); setSelection(null); } const op = hist.current.u.pop(); if (!op) return; idxApply(op.added, op.removed, op.addedItems, op.removedItems); hist.current.r.push(op); onOpRef.current({ removed: op.added, added: op.removed, removedItems: op.addedItems, addedItems: op.removedItems }); changed(); };
+  const redo = () => { if (splitOp.current) { revertSplit(); setSelection(null); } const op = hist.current.r.pop(); if (!op) return; idxApply(op.removed, op.added, op.removedItems, op.addedItems); hist.current.u.push(op); onOpRef.current(op); changed(); };
   const deleteSel = () => { const sel = selRef.current; if (sel) commit({ removed: sel.strokes, added: [], removedItems: sel.items, addedItems: [] }); };
+  // ---------- copy / cut / paste / select all (for the selection) ----------
+  const copySel = (setText?: (t: string) => void): boolean => {
+    const sel = selRef.current;
+    if (!sel) return false;
+    const id = crypto.randomUUID(), marker = CLIP + id;
+    clipboard = { id, strokes: [...sel.strokes], items: sel.items.filter((i) => i.k !== "pdf"), n: 0 };
+    if (setText) setText(marker); else if (window.pen) void window.pen.clipboardWrite(marker); else void navigator.clipboard?.writeText(marker).catch(() => {});
+    return true;
+  };
+  const cutSel = () => { if (copySel()) deleteSel(); };
+  const pasteClip = (id: string): boolean => {
+    const cb = clipboard;
+    if (!cb || cb.id !== id) return false;
+    const boxes = [...cb.strokes.map((s) => strokeBounds(s)), ...cb.items.map((i) => itemBounds(i))];
+    if (!boxes.length) return false;
+    cb.n++;
+    let dx = 24 * cb.n, dy = 24 * cb.n; // each paste lands a bit further down and right, so you can see it
+    const su = SU.current;
+    if (su) {
+      const b = { minX: Math.min(...boxes.map((r) => r.minX)) + dx, minY: Math.min(...boxes.map((r) => r.minY)) + dy, maxX: Math.max(...boxes.map((r) => r.maxX)) + dx, maxY: Math.max(...boxes.map((r) => r.maxY)) + dy };
+      const sh = shiftInto(b, pagesBounds(su.n)); dx += sh.dx; dy += sh.dy; // a template note: stay on the pages
+    }
+    const ns = cb.strokes.map((s) => transformStroke(s, 0, 0, 1, dx, dy));
+    const ni = cb.items.map((i) => ({ ...transformItem(i, 0, 0, 1, dx, dy), id: crypto.randomUUID() }) as Item);
+    commit({ removed: [], added: ns, removedItems: [], addedItems: ni });
+    patch({ tool: "lasso" }); setSelection(ns, ni);
+    return true;
+  };
+  const selectAll = () => {
+    if (editRef.current) return;
+    const all = index.current.list(), its = [...items.current.values()].filter((i) => i.k !== "pdf");
+    if (!all.length && !its.length) return;
+    patch({ tool: "lasso" }); setSelection(all, its);
+  };
   // ---------- text editing ----------
   const startEdit = (e: Edit) => {
     editRef.current = e;
@@ -255,7 +308,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     const text = e.text.replace(/\s+$/, "");
     if (!e.orig) { if (text) commit({ removed: [], added: [], addedItems: [{ id: e.id, k: "text", x: e.x, y: e.y, w: e.w, text, size: e.size, color: e.color }] }); }
     else if (!text) commit({ removed: [], added: [], removedItems: [e.orig] });
-    else if (text !== e.orig.text) commit({ removed: [], added: [], removedItems: [e.orig], addedItems: [{ ...e.orig, text }] });
+    else if (text !== e.orig.text || e.w !== e.orig.w) commit({ removed: [], added: [], removedItems: [e.orig], addedItems: [{ ...e.orig, text, w: e.w }] });
     scheduleBase();
   };
   const newText = (at: Pt, text = ""): TextItem => ({ id: crypto.randomUUID(), k: "text", x: r2(at.x), y: r2(at.y), w: 300, text, size: S.current.textSize, color: S.current.textColor });
@@ -410,7 +463,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   };
   useEffect(() => { setSettings((s) => { const n = fitPalette(s, dark); if (n === s) return s; saveSettings(n); return n; }); }, [dark]); // dark paper: light ink colours (same slots)
 
-  api.current = { undo, redo, del: deleteSel, tool: (t) => patch({ tool: t }), image: insertImage, file: addFile, text: insertText, finish: finishEdit, stopRec: stopRecording, addStrokes: (l) => commit({ removed: [], added: l }) };
+  api.current = { undo, redo, del: deleteSel, selectAll, copy: () => void copySel(), cut: cutSel, dropSelection: () => setSelection(null), tool: (t) => patch({ tool: t }), image: insertImage, file: addFile, text: insertText, finish: finishEdit, stopRec: stopRecording, addStrokes: (l) => commit({ removed: [], added: l }) };
 
   // ---------- setup ----------
   useEffect(() => {
@@ -435,6 +488,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
       if (typing(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
       if (e.ctrlKey && e.shiftKey && e.code === "KeyP") { perf.current = !perf.current; setShowPerf(perf.current); scheduleBase(); return; }
+      if (mod && (e.code === "Backspace" || e.code === "Delete")) { e.preventDefault(); api.current.del(); return; } // Cmd/Ctrl+Delete removes the selection too
+      if (mod && e.code === "KeyA") { if (!window.pen) { e.preventDefault(); api.current.selectAll(); } return; } // desktop app: handled by the menu
       if (mod && e.code === "KeyY") { e.preventDefault(); api.current.redo(); return; }
       if (mod && e.code === "KeyZ") { if (!window.pen) { e.preventDefault(); (e.shiftKey ? api.current.redo : api.current.undo)(); } return; } // desktop app: handled by the menu
       if (e.code === "Space") { space.current = true; e.preventDefault(); return; }
@@ -454,9 +509,14 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
       const files = [...e.clipboardData.items].filter((i) => i.kind === "file" && (i.type.startsWith("image/") || i.type === "application/pdf")).map((i) => i.getAsFile()).filter((f): f is File => !!f);
       if (files.length) { e.preventDefault(); files.forEach((f) => api.current.file(f)); return; }
       const text = e.clipboardData.getData("text/plain");
+      if (text.startsWith(CLIP)) { e.preventDefault(); pasteClip(text.slice(CLIP.length)); return; } // a selection copied in PenNotes
       if (text.trim()) { e.preventDefault(); api.current.text(text); }
     };
     window.addEventListener("paste", onPaste);
+    // in a normal browser the copy / cut events come from the keyboard; in the desktop app they come from the Edit menu (see App.tsx)
+    const onCopy = (e: ClipboardEvent, cut: boolean) => { if (window.pen || typing(e.target) || !selRef.current) return; e.preventDefault(); copySel((t) => e.clipboardData?.setData("text/plain", t)); if (cut) deleteSel(); };
+    const onCopyEv = (e: ClipboardEvent) => onCopy(e, false), onCutEv = (e: ClipboardEvent) => onCopy(e, true);
+    window.addEventListener("copy", onCopyEv); window.addEventListener("cut", onCutEv);
     const stop = (e: DragEvent) => e.preventDefault(); // never let a dropped file navigate the window
     window.addEventListener("dragover", stop); window.addEventListener("drop", stop);
     pdfs.onUpdate = scheduleBase; pdfs.onError = onError;
@@ -468,8 +528,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     });
     const unsubPlug = plugins.subscribe(() => setPlugVer((v) => v + 1));
     const unsubOv = plugins.subscribeOverlay(() => scheduleLive());
-    const unreg1 = registerEditor({ undo: () => api.current.undo(), redo: () => api.current.redo() });
-    const unreg2 = registerPreFlush(async () => { api.current.finish(); await api.current.stopRec(); });
+    const unreg1 = registerEditor({ undo: () => api.current.undo(), redo: () => api.current.redo(), cut: () => api.current.cut(), copy: () => api.current.copy(), selectAll: () => api.current.selectAll() });
+    const unreg2 = registerPreFlush(async () => { api.current.finish(); api.current.dropSelection(); await api.current.stopRec(); });
     const unsub = audio.subscribe(() => { // repaint with the audio: every frame while playing, once when paused/seeked
       if (audio.player.playing) { if (!loop.current) { const tickf = () => { scheduleBase(); loop.current = audio.player.playing ? requestAnimationFrame(tickf) : 0; }; loop.current = requestAnimationFrame(tickf); } }
       else scheduleBase();
@@ -482,7 +542,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     return () => {
       ro.disconnect(); cv.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", dn); window.removeEventListener("keyup", up); unreg();
-      window.removeEventListener("paste", onPaste); window.removeEventListener("dragover", stop); window.removeEventListener("drop", stop);
+      window.removeEventListener("paste", onPaste); window.removeEventListener("copy", onCopyEv); window.removeEventListener("cut", onCutEv); api.current.dropSelection(); window.removeEventListener("dragover", stop); window.removeEventListener("drop", stop);
       cancelAnimationFrame(rafs.base); cancelAnimationFrame(rafs.live);
       window.clearTimeout(viewTimer.current); window.clearTimeout(hold.current?.timer);
     };
@@ -686,9 +746,18 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
         const group = pg ? [...items.current.values()].filter((i) => i.k === "pdf" && i.doc === pg.doc) : []; // tapping a page selects its whole document (move / scale / delete)
         setSelection(st ? [st] : [], it ? [it] : group);
       } else if (poly.length > 2) {
-        const picked = index.current.query(r).filter((s) => { let n = 0; for (const p of s.points) if (pointInPoly(p[0], p[1], poly)) n++; return n >= s.points.length / 2; });
-        const pickedItems = [...items.current.values()].filter((i) => { if (i.k === "pdf") return false; const b = itemBounds(i); return pointInPoly((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, poly); });
-        setSelection(picked, pickedItems);
+        // precise: strokes that cross the loop are cut along it, only the part inside is selected (the rest stays untouched)
+        const whole: Stroke[] = [], cuts: { orig: Stroke; inside: Stroke[]; outside: Stroke[] }[] = [];
+        for (const s of index.current.query(r)) { const sp = splitByLasso(s, poly, r); if (!sp) continue; if (!sp.outside.length) whole.push(s); else cuts.push({ orig: s, ...sp }); }
+        const pickedItems = [...items.current.values()].filter((i) => i.k !== "pdf" && itemMostlyInside(itemBounds(i), poly, r));
+        let picked = whole;
+        if (cuts.length) {
+          const op: Op = { removed: cuts.map((c) => c.orig), added: cuts.flatMap((c) => [...c.inside, ...c.outside]) };
+          idxApply(op.removed, op.added); onOpRef.current(op); splitOp.current = op; // saved at once; undone (not in history) if you drop the selection without doing anything
+          picked = [...whole, ...cuts.flatMap((c) => c.inside)];
+          changed();
+        }
+        setSelection(picked, pickedItems, true);
       }
       scheduleLive();
       return;
@@ -709,7 +778,14 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (touches.current.size < 2) pinch.current = null;
   };
 
-  useEffect(() => { const t = taRef.current; if (t) { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; } }, [editing?.text, editing?.id, zoomPct]);
+  const resizeTextTo = (worldX: number) => { // drag handle on the right edge of the text box being edited
+    const e = editRef.current;
+    if (!e) return;
+    const su = SU.current, max = su ? pageRect(nearestPage(su.n, e.x, e.y)).maxX - e.x : 4000;
+    editRef.current = { ...e, w: Math.round(Math.min(max, Math.max(60, worldX - e.x))) };
+    setEditing(editRef.current);
+  };
+  useEffect(() => { const t = taRef.current; if (t) { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; } }, [editing?.text, editing?.id, editing?.w, zoomPct]);
   useEffect(() => {
     if (!editing) return;
     const id = setTimeout(() => { const t = taRef.current; if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }, 0); // after the browser's own mousedown focus handling
@@ -744,6 +820,13 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
             onChange={(e) => { editRef.current = { ...editRef.current!, text: e.target.value }; setEditing(editRef.current); }}
             onBlur={finishEdit}
             onKeyDown={(e) => { if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key === "Enter")) { e.preventDefault(); finishEdit(); } }} />
+        )}
+        {editing && (
+          <div className="ink-text-grip" role="separator" aria-orientation="vertical" aria-label="Drag to change the width of the text box" title="Drag to change the width of the text box"
+            style={{ left: (editing.x - c0.x + editing.w) * c0.zoom - 5, top: (editing.y - c0.y) * c0.zoom, height: Math.max(24, taRef.current?.offsetHeight ?? 24) }}
+            onMouseDown={(e) => e.preventDefault()} // keep the text box focused, or it would close
+            onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); }}
+            onPointerMove={(e) => { if (e.buttons) { const l = local(e); resizeTextTo(toWorld(cam.current, l.x, l.y).x); } }} />
         )}
         <div className="ink-hud">
           <button aria-label="Zoom out" onClick={() => step(1 / 1.25)}>−</button>
