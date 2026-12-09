@@ -4,17 +4,37 @@ A local-first, pressure-sensitive handwriting notes app for the desktop (Electro
 Your notes are plain files in a folder you choose (the "vault"); there is no account, server or cloud.
 
 ## Contents
-1. [Features](#features)
-2. [Quick start](#quick-start)
-3. [Using the app](#using-the-app)
-4. [Keyboard shortcuts](#keyboard-shortcuts)
-5. [Page templates](#page-templates)
-6. [Plugins](#plugins)
-7. [Where your data lives](#where-your-data-lives)
-8. [Project layout](#project-layout)
-9. [Tests](#tests)
-10. [Releases and installers](#releases-and-installers)
-11. [Project status and what is missing](#project-status-and-what-is-missing)
+1. [Screenshots](#screenshots)
+2. [Features](#features)
+3. [Install the app (macOS, Windows, Linux)](#install-the-app-macos-windows-linux)
+4. [Run from source](#run-from-source)
+5. [Using the app](#using-the-app)
+6. [Keyboard shortcuts](#keyboard-shortcuts)
+7. [Page templates](#page-templates)
+8. [Plugins](#plugins)
+9. [Where your data lives](#where-your-data-lives)
+10. [Project layout](#project-layout)
+11. [Tests](#tests)
+12. [Releases and installers](#releases-and-installers)
+13. [Project status and what is missing](#project-status-and-what-is-missing)
+14. [Credits](#credits)
+
+## Screenshots
+Handwriting, highlighter, typed text and drawings on a yellow legal-pad page (dark app theme):
+
+![A note on the yellow legal pad template with handwriting, highlighter, typed text and drawings](docs/images/screen-note-legal-pad.png)
+
+Full-screen writing: the sidebar and title bar are hidden so the page fills the window (the expand button in the toolbar, or the F key):
+
+![Full-screen writing mode on a white lined page with a blue highlighter](docs/images/screen-fullscreen-writing.png)
+
+The template picker (Template… in the toolbar, or when you press New note): lined, grid, legal pad and the October themes, or the blank unlimited canvas:
+
+![The page template picker with grid, legal pad and October theme pages](docs/images/screen-template-picker.png)
+
+A finite page: you can only write on the page, here the "Haunted house" October template with the highlighter selected:
+
+![The Haunted house template page with the toolbar above it](docs/images/screen-template-haunted-house.png)
 
 ## Features
 - **Ink:** pressure-sensitive pen and highlighter (perfect-freehand), eraser (part of stroke / whole stroke), hold-still-to-snap to a line or circle, palm rejection (fingers pan and pinch-zoom, pen and mouse draw), select / move / scale, text boxes, images, undo and redo.
@@ -29,10 +49,117 @@ Your notes are plain files in a folder you choose (the "vault"); there is no acc
 - **Full-screen writing:** one button (or the F key) hides the sidebar and title bar so the page fills the window.
 - **Settings page:** light / dark / system theme, pressure feel (soft / normal / firm), finger writes on or off, palm-rejection time, hold-to-snap time, the page used for new notes, and your own keyboard shortcuts.
 
-## Quick start
-Requirements: Node.js 18 or newer, macOS / Windows / Linux.
+## Install the app (macOS, Windows, Linux)
+Every update of the project is built automatically and published on the **Releases** page: https://github.com/allenasat044-prog/PenNotes/releases/latest
+
+Pick the file for your system in the browser, or use the commands below. The commands use the GitHub CLI (`gh`); after installing it, log in once with `gh auth login` (choose GitHub.com, HTTPS, browser). The builds are not code-signed yet, so each system shows one warning the first time.
+
+### macOS
+Find out which chip you have (`arm64` = Apple silicon M1 or newer, `x86_64` = Intel):
 
 ```
+uname -m
+```
+
+Install the GitHub CLI and download the installer. Use `mac-arm64` for Apple silicon, or `mac-x64` for Intel:
+
+```
+brew install gh
+gh auth login
+gh release download --repo allenasat044-prog/PenNotes --pattern "*mac-arm64.dmg" --dir ~/Downloads
+```
+
+Open the disk image, drag PenNotes onto Applications, then remove the download quarantine mark. This is what fixes the message "PenNotes is damaged and can't be opened":
+
+```
+open ~/Downloads/PenNotes-*-mac-arm64.dmg
+xattr -cr /Applications/PenNotes.app
+open /Applications/PenNotes.app
+```
+
+Without the terminal: right-click PenNotes in Applications > Open > Open.
+
+### Windows (PowerShell)
+Install the GitHub CLI, then close and reopen PowerShell so `gh` is found:
+
+```
+winget install GitHub.cli
+```
+
+Download the installer, unblock it and run it:
+
+```
+gh auth login
+gh release download --repo allenasat044-prog/PenNotes --pattern "*win-x64.exe" --dir $HOME\Downloads
+Get-ChildItem $HOME\Downloads\PenNotes-*-win-x64.exe | Unblock-File
+Start-Process (Get-ChildItem $HOME\Downloads\PenNotes-*-win-x64.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+```
+
+If SmartScreen says "Windows protected your PC": More info > Run anyway.
+
+No installation needed? Download the zip instead and start `PenNotes.exe` from the unpacked folder:
+
+```
+gh release download --repo allenasat044-prog/PenNotes --pattern "*win-x64.zip" --dir $HOME\Downloads
+Expand-Archive $HOME\Downloads\PenNotes-*-win-x64.zip -DestinationPath $HOME\PenNotes-app
+```
+
+### Linux
+Install the GitHub CLI (Ubuntu / Debian shown; other systems: https://cli.github.com), download the AppImage, make it executable and run it:
+
+```
+sudo apt install gh
+gh auth login
+gh release download --repo allenasat044-prog/PenNotes --pattern "*linux-x86_64.AppImage" --dir ~/Downloads
+chmod +x ~/Downloads/PenNotes-*-linux-x86_64.AppImage
+~/Downloads/PenNotes-*-linux-x86_64.AppImage
+```
+
+AppImages need FUSE 2. If it refuses to start on Ubuntu 22.04 or newer, install it (on Ubuntu 24.04 the package is `libfuse2t64`):
+
+```
+sudo apt install libfuse2
+```
+
+If you see a sandbox error, start it once with `--no-sandbox`:
+
+```
+~/Downloads/PenNotes-*-linux-x86_64.AppImage --no-sandbox
+```
+
+Prefer a plain archive? Download the `.tar.gz`, unpack it and run the `pennotes` file inside:
+
+```
+gh release download --repo allenasat044-prog/PenNotes --pattern "*linux-x64.tar.gz" --dir ~/Downloads
+mkdir -p ~/PenNotes-app
+tar -xzf ~/Downloads/PenNotes-*-linux-x64.tar.gz -C ~/PenNotes-app
+```
+
+The first time you start the app it asks for a notes folder (the "vault"). Nothing is uploaded anywhere.
+
+## Run from source
+For developers. Requirements: Node.js 18 or newer and git, on macOS, Windows or Linux.
+
+Install Node.js:
+
+```
+brew install node
+```
+on macOS,
+```
+winget install OpenJS.NodeJS.LTS
+```
+on Windows (PowerShell), and
+```
+sudo apt install nodejs npm
+```
+on Debian / Ubuntu (a newer version via https://nodejs.org if yours is older than 18).
+
+Then the same on every system:
+
+```
+git clone https://github.com/allenasat044-prog/PenNotes.git
+cd PenNotes
 npm install
 npm run app:dev
 ```
@@ -44,7 +171,9 @@ The first start asks you to pick the notes folder. Other commands:
 | `npm run app` | production build, then run it in Electron |
 | `npm run build` | type-check + production build into `dist/` |
 | `npm run typecheck` | TypeScript only |
-| `npm run dist` | build an installer into `release/` (see below) |
+| `npm run dist:mac` | build the macOS installers (needs a Mac) |
+| `npm run dist:win` | build the Windows installers (needs Windows) |
+| `npm run dist:linux` | build the Linux AppImage and tar.gz (needs Linux) |
 
 ## Using the app
 - **New note** asks for a page template (or "Blank, unlimited canvas"), or uses the page you chose in Settings. Your last pick in the picker is remembered.
@@ -129,19 +258,16 @@ All suites except `test-backup.cjs` (needs Electron) run in plain Node.
 ## Releases and installers
 
 ### Download
-Every update of the `main` branch produces a new release on the repository's **Releases** page (tag `v<major>.<minor>.<build number>`, for example `v0.1.42`):
+See [Install the app](#install-the-app-macos-windows-linux) above for the download commands for each system. Every update of the `main` branch produces a new release (tag `v<major>.<minor>.<build number>`, for example `v0.1.42`) with these files and a `SHA256SUMS.txt`:
 
 | system | file |
 |---|---|
-| macOS, Apple silicon (M1 and newer) | `PenNotes-<version>-mac-arm64.dmg` |
-| macOS, Intel | `PenNotes-<version>-mac-x64.dmg` |
+| macOS, Apple silicon (M1 and newer) | `PenNotes-<version>-mac-arm64.dmg` (and `.zip`) |
+| macOS, Intel | `PenNotes-<version>-mac-x64.dmg` (and `.zip`) |
 | Windows | `PenNotes-<version>-win-x64.exe` (installer) or `…-win-x64.zip` (no install) |
 | Linux | `PenNotes-<version>-linux-x86_64.AppImage` or `…-linux-x64.tar.gz` |
 
-`SHA256SUMS.txt` is attached to every release. The builds are **not code-signed yet**, so the first start needs one extra step:
-- **macOS:** drag PenNotes to Applications, then right-click it > Open > Open. If macOS says the app is damaged, run `xattr -cr /Applications/PenNotes.app` once.
-- **Windows:** SmartScreen > More info > Run anyway.
-- **Linux:** `chmod +x PenNotes-*.AppImage`, then run it. (Ubuntu 22.04 and newer may need `libfuse2`.)
+The builds are **not code-signed yet**; see the first-start steps for each system in the install section.
 
 ### How the automatic release works
 `.github/workflows/release.yml` runs on every push to `main` (pushes that only change `*.md` files or `docs/` are skipped) and when you press **Run workflow** under the repository's **Actions** tab:
@@ -154,9 +280,14 @@ The version number comes from `package.json` (`major.minor`) plus the workflow r
 One repository setting to check once: **Settings > Actions > General > Workflow permissions** must allow workflows to create releases ("Read and write permissions"). The workflow also asks for `contents: write` itself.
 
 ### Building on your own computer
+Run one of these on the matching system (see the table under Run from source):
 ```
 npm run dist:mac
+```
+```
 npm run dist:win
+```
+```
 npm run dist:linux
 ```
 Each builds only for the system you run it on (Windows installers need Windows, macOS ones need a Mac) and writes into `release/`. `npm run dist` builds for the current system.
@@ -197,3 +328,8 @@ These are honest estimates, not measurements.
 
 ### Suggested order for the rest of Stage 12
 Check the first automatic release on all three systems, then plugin CPU limits, copy/paste of a selection and PDF page editing, then signing and notarisation.
+
+## Credits
+- The page templates are Flexcil's free A4 note templates (lined, grid, legal pad and the October theme); their artwork, including the small Flexcil footer, belongs to Flexcil.
+- Ink smoothing: [perfect-freehand](https://github.com/steveruizok/perfect-freehand). PDF reading: PDF.js. PDF writing: pdf-lib. Zip: fflate.
+- The toolbar icons and the app icon were drawn for this project.
