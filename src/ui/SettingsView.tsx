@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { DEFAULT_KEYS, HOLD_CHOICES, KEY_ACTIONS, PALM_CHOICES, getPrefs, keyLabel, rebind, resetPrefs, setPrefs, subscribePrefs, type Curve, type KeyAction, type Theme } from "../prefs";
-import { GROUPS, TEMPLATES } from "../templates/catalog";
+import { allTemplates, groupNames, subscribeTemplates } from "../templates/catalog";
 
 const Seg = <T extends string | number>({ value, options, onChange, label }: { value: T; options: { v: T; l: string }[]; onChange: (v: T) => void; label: string }) => (
   <div className="seg" role="group" aria-label={label}>{options.map((o) => <button key={String(o.v)} aria-pressed={value === o.v} onClick={() => onChange(o.v)}>{o.l}</button>)}</div>
@@ -10,6 +10,7 @@ const Seg = <T extends string | number>({ value, options, onChange, label }: { v
 export default function SettingsView({ confirm }: { confirm: (title: string, body: string, ok?: string) => Promise<boolean> }) {
   const [, tick] = useState(0);
   useEffect(() => subscribePrefs(() => tick((n) => n + 1)), []);
+  useEffect(() => subscribeTemplates(() => tick((n) => n + 1)), []);
   const [capturing, setCapturing] = useState<KeyAction | null>(null);
   const [keyMsg, setKeyMsg] = useState("");
   const p = getPrefs();
@@ -56,7 +57,7 @@ export default function SettingsView({ confirm }: { confirm: (title: string, bod
           <select aria-label="Page for a new note" value={p.defaultTemplate} onChange={(e) => setPrefs({ defaultTemplate: e.target.value })}>
             <option value="ask">Ask each time</option>
             <option value="">Blank, unlimited canvas</option>
-            {GROUPS.map((g) => <optgroup key={g} label={g}>{TEMPLATES.filter((t) => t.group === g).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</optgroup>)}
+            {groupNames().map((g) => <optgroup key={g} label={g}>{allTemplates().filter((t) => t.group === g).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</optgroup>)}
           </select></div>
       </section>
 

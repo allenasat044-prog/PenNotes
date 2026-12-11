@@ -7,25 +7,28 @@ import type { VaultAdapter } from "../src/vault/adapter";
 import type { DirEntry, Stroke, StrokePoint } from "../src/vault/types";
 import { NoteSession } from "../src/vault/noteStore";
 import { Vault } from "../src/vault/vault";
-import { DEFAULT_TEMPLATE, GROUPS, TEMPLATES, templateOf } from "../src/templates/catalog";
+import { DEFAULT_TEMPLATE, TEMPLATES, allTemplates, customTemplates, groupNames, setCustomTemplates, templateOf } from "../src/templates/catalog";
+import { ID_RE, MAX_CUSTOM, analyze, cleanName, newId, normalizeMeta, pageHeightFor, toInfo } from "../src/templates/customPure";
 import { THUMBS } from "../src/templates/thumbs";
 import { MAX_PAGES, PAGE_GAP, PAGE_H, PAGE_W, clampCamera, clampPoints, clampTo, fitPageCamera, inside, nearestPage, normalizeSetup, pageAt, pageRect, pagesBounds, placeInPages, shiftInto } from "../src/templates/pages";
 import { exportTemplatePdf } from "../src/export/pdfExport";
+import { thumbKey, thumbPath } from "../src/vault/thumbs";
 
 let fails = 0; const ok = (c: boolean, m: string) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
 
 // ---- catalog: every template has a page picture and a thumbnail; the pictures really are A4 ----
 {
-  ok(TEMPLATES.length === 11 && new Set(TEMPLATES.map((t) => t.id)).size === 11, "11 templates with unique ids");
-  ok(GROUPS.join("|") === "Lined|Grid|Legal pad|October theme", "groups in picker order");
+  ok(TEMPLATES.length === 12 && new Set(TEMPLATES.map((t) => t.id)).size === 12, "12 templates with unique ids");
+  ok(groupNames().join("|") === "Lined|Grid|Legal pad|October theme", "groups in picker order");
   ok(TEMPLATES.every((t) => existsSync(`src/templates/art/${t.id}.ts`)), "every template has a page picture module");
   ok(TEMPLATES.every((t) => THUMBS[t.id]?.startsWith("data:image/png;base64,")), "every template has a thumbnail");
   ok(TEMPLATES.every((t) => /^#[0-9a-f]{6}$/.test(t.paper)), "paper colours are #rrggbb");
   ok(TEMPLATES.filter((t) => t.dark).map((t) => t.id).sort().join() === "grid-dark,halloween-ghosts,halloween-house,legal-dark,lined-dark", "dark templates are the dark and October ones");
+  ok(TEMPLATES.every((t) => t.h === PAGE_H || t.id === "college-blue") && templateOf("college-blue").h === 1028, "all pages are A4 except the Letter college-ruled one (1028)");
   ok(templateOf("no-such-template").id === TEMPLATES[0].id && templateOf(DEFAULT_TEMPLATE).id === DEFAULT_TEMPLATE, "unknown template ids fall back instead of failing");
   const png = (id: string) => { const m = /base64,(.*)"/.exec(require_text(`src/templates/art/${id}.ts`))!; const b = Buffer.from(m[1], "base64"); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20), sig: b.subarray(1, 4).toString() }; };
   const sizes = TEMPLATES.map((t) => png(t.id));
-  ok(sizes.every((s) => s.sig === "PNG" && s.w === 2382 && Math.abs(s.h / s.w - PAGE_H / PAGE_W) < 0.003), "page pictures are PNGs, 3x the page width, A4 proportions");
+  ok(sizes.every((s, i) => s.sig === "PNG" && s.w === 2382 && Math.abs(s.h / s.w - TEMPLATES[i].h / PAGE_W) < 0.003), "page pictures are PNGs, 3x the page width, with the proportions of their page size");
 }
 function require_text(p: string) { return (globalThis as unknown as { __fs: typeof import("node:fs") }).__fs.readFileSync(p, "utf8"); }
 
@@ -33,13 +36,13 @@ function require_text(p: string) { return (globalThis as unknown as { __fs: type
 {
   const r0 = pageRect(0), r1 = pageRect(1);
   ok(r0.minY === 0 && r0.maxY === PAGE_H && r1.minY === PAGE_H + PAGE_GAP && r1.maxY === 2 * PAGE_H + PAGE_GAP, "pages stack top to bottom with a gap");
-  ok(pagesBounds(3).maxY === pageRect(2).maxY && pagesBounds(1).maxX === PAGE_W, "bounds cover all pages");
-  ok(pageAt(2, 10, 10) === 0 && pageAt(2, 10, PAGE_H + PAGE_GAP + 5) === 1, "pageAt finds the page");
-  ok(pageAt(2, -1, 10) === -1 && pageAt(2, PAGE_W + 1, 10) === -1 && pageAt(2, 10, -1) === -1, "left/right/top of the pages is outside");
-  ok(pageAt(2, 10, PAGE_H + 10) === -1 && pageAt(2, 10, 2 * PAGE_H + PAGE_GAP + 10) === -1, "the gap between pages and below the last page is outside");
-  ok(pageAt(1, 10, PAGE_H + PAGE_GAP + 5) === -1, "a page that does not exist is outside");
-  ok(pageAt(1, 0, 0) === 0 && pageAt(1, PAGE_W, PAGE_H) === 0, "page edges count as inside");
-  ok(nearestPage(3, 10, PAGE_H + 10) === 0 && nearestPage(3, 10, PAGE_H + PAGE_GAP - 5) === 1 && nearestPage(3, 10, 99999) === 2 && nearestPage(3, 10, -500) === 0, "nearestPage never returns -1");
+  ok(pagesBounds({ n: 3 }).maxY === pageRect(2).maxY && pagesBounds({ n: 1 }).maxX === PAGE_W, "bounds cover all pages");
+  ok(pageAt({ n: 2 }, 10, 10) === 0 && pageAt({ n: 2 }, 10, PAGE_H + PAGE_GAP + 5) === 1, "pageAt finds the page");
+  ok(pageAt({ n: 2 }, -1, 10) === -1 && pageAt({ n: 2 }, PAGE_W + 1, 10) === -1 && pageAt({ n: 2 }, 10, -1) === -1, "left/right/top of the pages is outside");
+  ok(pageAt({ n: 2 }, 10, PAGE_H + 10) === -1 && pageAt({ n: 2 }, 10, 2 * PAGE_H + PAGE_GAP + 10) === -1, "the gap between pages and below the last page is outside");
+  ok(pageAt({ n: 1 }, 10, PAGE_H + PAGE_GAP + 5) === -1, "a page that does not exist is outside");
+  ok(pageAt({ n: 1 }, 0, 0) === 0 && pageAt({ n: 1 }, PAGE_W, PAGE_H) === 0, "page edges count as inside");
+  ok(nearestPage({ n: 3 }, 10, PAGE_H + 10) === 0 && nearestPage({ n: 3 }, 10, PAGE_H + PAGE_GAP - 5) === 1 && nearestPage({ n: 3 }, 10, 99999) === 2 && nearestPage({ n: 3 }, 10, -500) === 0, "nearestPage never returns -1");
   const c = clampTo(r0, -50, 5000);
   ok(c[0] === 0 && c[1] === PAGE_H, "clampTo pulls a point onto the page");
   const pts = [[-5, 10, 0.5, 7], [100, 2000, 0.9, 9], [50, 50, 1, 0]] as StrokePoint[];
@@ -50,10 +53,60 @@ function require_text(p: string) { return (globalThis as unknown as { __fs: type
   ok(sh.dx === 30 && sh.dy === -40, "shiftInto gives the smallest shift back onto the page");
   const big = shiftInto({ minX: 0, minY: 0, maxX: 2000, maxY: 10 }, r0);
   ok(Math.abs(big.dx - (PAGE_W / 2 - 1000)) < 1e-9 && big.dy === 0, "a box wider than the page is centred");
-  const pl = placeInPages(2, 700, PAGE_H - 10, 300, 60);
+  const pl = placeInPages({ n: 2 }, 700, PAGE_H - 10, 300, 60);
   ok(pl.x === PAGE_W - 300 && pl.y === PAGE_H - 60, "placeInPages keeps a dropped box fully on its page");
-  const pl2 = placeInPages(2, 10, PAGE_H + 20, 100, 50);
+  const pl2 = placeInPages({ n: 2 }, 10, PAGE_H + 20, 100, 50);
   ok(pl2.y >= PAGE_H + PAGE_GAP, "a box dropped in the gap moves onto the nearer page");
+}
+
+// ---- other page sizes (US Letter, your own) ----
+{
+  const L = { n: 3, h: 1028 };
+  ok(pageRect(1, 1028).minY === 1028 + PAGE_GAP && pageRect(1, 1028).maxY === 2 * 1028 + PAGE_GAP, "pages of another height stack with the same gap");
+  ok(pagesBounds(L).maxY === 3 * 1028 + 2 * PAGE_GAP, "bounds use the page height");
+  ok(pageAt(L, 10, 1030) === -1 && pageAt(L, 10, 1028 + PAGE_GAP + 5) === 1 && pageAt(L, 10, 1027) === 0, "pageAt: gap and page edges for a Letter page");
+  ok(nearestPage(L, 10, 1028 + PAGE_GAP - 5) === 1 && nearestPage(L, 10, 99999) === 2, "nearestPage for Letter pages");
+  const c = clampCamera(0, 99999, 1, L, 1000, 800);
+  ok(c.y === 3 * 1028 + 2 * PAGE_GAP + 80 - 800, "camera limit uses the page height");
+  const f = fitPageCamera(1000, 900, 24, 1028);
+  ok(f.zoom <= 2 && f.zoom >= 0.1, "fit page with a Letter height");
+  const p = placeInPages(L, 10, 1028 + PAGE_GAP + 1000, 100, 100);
+  ok(p.y === 1028 + PAGE_GAP + 1028 - 100, "a box dropped low on page 2 stays on page 2");
+  ok(JSON.stringify(normalizeSetup({ t: "college-blue", n: 2, h: 1028 })) === '{"t":"college-blue","n":2,"h":1028}', "page height is kept in the setup");
+  ok(JSON.stringify(normalizeSetup({ t: "x", n: 1, h: 1123 })) === '{"t":"x","n":1}', "A4 height is not stored (old files stay identical)");
+  ok(normalizeSetup({ t: "x", n: 1, h: 5 })!.h === undefined && normalizeSetup({ t: "x", n: 1, h: 99999 })!.h === undefined && normalizeSetup({ t: "x", n: 1, h: "tall" })!.h === undefined, "absurd heights are dropped");
+}
+
+// ---- templates you add ----
+{
+  ok(pageHeightFor(612, 792) === 1028 && pageHeightFor(210, 297) === 1123 && pageHeightFor(1000, 1414) === 1123, "page height from a picture: Letter 1028, A4 1123");
+  ok(pageHeightFor(1000, 700) === 556 && pageHeightFor(1000, 100) === null && pageHeightFor(100, 1000) === null && pageHeightFor(0, 5) === null, "landscape works, extreme shapes are refused");
+  const px = (r: number, g: number, b: number, n: number) => new Uint8ClampedArray(Array.from({ length: n }, () => [r, g, b, 255]).flat());
+  ok(analyze(px(254, 244, 195, 400), 20, 20).paper === "#fef4c3" && analyze(px(254, 244, 195, 400), 20, 20).dark === false, "analyze: yellow paper is light");
+  ok(analyze(px(45, 45, 47, 400), 20, 20).dark === true && analyze(px(45, 45, 47, 400), 20, 20).paper === "#2d2d2f", "analyze: dark paper is dark");
+  const lined = px(255, 255, 255, 400); for (let x = 0; x < 20; x++) { const i = (5 * 20 + x) * 4; lined[i] = 0; lined[i + 1] = 0; lined[i + 2] = 0; }
+  ok(analyze(lined, 20, 20).paper === "#ffffff" && !analyze(lined, 20, 20).dark, "analyze: paper colour is the most common colour, not the ruled lines");
+  ok(analyze(new Uint8ClampedArray([0, 0, 0, 0]), 1, 1).paper === "#ffffff", "analyze: transparent counts as white paper");
+  const id = newId(); ok(ID_RE.test(id) && id !== newId(), "new ids look like custom-<12 hex> and are unique");
+  ok(cleanName("My_Planner  page.pdf") === "My Planner page" && cleanName(".png") === "My template" && cleanName("x".repeat(100)).length === 60, "file name becomes a template name");
+  const good = { id: "custom-0123456789ab", name: " Planner ", h: 1100.4, dark: true, paper: "#ABCDEF" };
+  const list = normalizeMeta({ items: [good, { ...good }, { ...good, id: "bad" }, { ...good, id: "custom-ffffffffffff", h: 5 }, null, 4, { ...good, id: "custom-aaaaaaaaaaaa", name: 3, paper: "red", dark: "yes" }] });
+  ok(list.length === 2 && list[0].name === "Planner" && list[0].h === 1100 && list[0].paper === "#abcdef" && list[0].dark === true, "meta: valid items kept and cleaned");
+  ok(list[1].name === "My template" && list[1].paper === "#ffffff" && list[1].dark === false, "meta: bad name/paper/dark fall back");
+  ok(normalizeMeta(null).length === 0 && normalizeMeta({ items: "x" }).length === 0 && normalizeMeta({}).length === 0, "meta: damaged file -> empty list");
+  ok(normalizeMeta({ items: Array.from({ length: 80 }, (_, i) => ({ ...good, id: "custom-" + i.toString(16).padStart(12, "0") })) }).length === MAX_CUSTOM, "meta: at most 30 templates");
+  setCustomTemplates(list.map(toInfo));
+  ok(allTemplates().length === TEMPLATES.length + 2 && customTemplates()[0].custom === true && groupNames().at(-1) === "My templates", "custom templates join the catalog under My templates");
+  ok(templateOf("custom-0123456789ab").h === 1100 && templateOf("custom-0123456789ab").paper === "#abcdef", "templateOf finds a custom template");
+  setCustomTemplates([]);
+  ok(templateOf("custom-0123456789ab").id === TEMPLATES[0].id && !groupNames().includes("My templates"), "after removing it notes fall back to the first template and the group disappears");
+}
+
+// ---- note preview pictures ----
+{
+  const a = thumbKey("Notes/Compiler Design.note.json"), b = thumbKey("Notes/Compiler Design 2.note.json");
+  ok(/^[0-9a-f]{8}$/.test(a) && a === thumbKey("Notes/Compiler Design.note.json") && a !== b, "thumbnail key: short, stable, different per note");
+  ok(thumbPath("x.note.json") === `.pennotes/thumbs/${thumbKey("x.note.json")}.png` && thumbPath("ä/ü 😀.note.json").startsWith(".pennotes/thumbs/"), "thumbnail path is inside .pennotes/thumbs, whatever the note name");
 }
 
 // ---- setup validation ----
@@ -65,10 +118,10 @@ function require_text(p: string) { return (globalThis as unknown as { __fs: type
 
 // ---- camera ----
 {
-  const a = clampCamera(-5000, -5000, 1, 1, 1000, 800), b = clampCamera(9999, 9999, 1, 1, 1000, 800);
+  const a = clampCamera(-5000, -5000, 1, { n: 1 }, 1000, 800), b = clampCamera(9999, 9999, 1, { n: 1 }, 1000, 800);
   ok(a.x === PAGE_W / 2 - 500 && b.x === a.x, "view wider than the page: the page is centred horizontally");
   ok(a.y === -80 && b.y === PAGE_H + 80 - 800, "can't scroll further than a little desk above the first / below the last page");
-  const z = clampCamera(0, 0, 4, 1, 1000, 800), far = clampCamera(99999, 0, 4, 1, 1000, 800);
+  const z = clampCamera(0, 0, 4, { n: 1 }, 1000, 800), far = clampCamera(99999, 0, 4, { n: 1 }, 1000, 800);
   ok(z.x >= -80 && far.x === PAGE_W + 80 - 250, "zoomed in: pan limited to the page plus margin");
   const f = fitPageCamera(1000, 900);
   ok(f.zoom <= 2 && Math.abs(f.x + 1000 / (2 * f.zoom) - PAGE_W / 2) < 1e-9, "fit page shows the page centred");

@@ -12,8 +12,13 @@ import { search } from "./vault/search";
 import type { TreeNode } from "./vault/types";
 import NoteView from "./NoteView";
 import { useDialogs } from "./ui/Dialogs";
-import { DEFAULT_TEMPLATE, TEMPLATES } from "./templates/catalog";
+import { DEFAULT_TEMPLATE, allTemplates, templateOf } from "./templates/catalog";
+import { PAGE_H } from "./templates/pages";
+import { setCustomVault } from "./templates/custom";
 import SettingsView from "./ui/SettingsView";
+import GalleryView from "./ui/GalleryView";
+import NoteThumb from "./ui/NoteThumb";
+import Icon from "./ui/icons";
 import { getPrefs } from "./prefs";
 import { COLORS, Segs, Star, TagChips, dirOf, timeAgo } from "./ui/LibraryView";
 import { flushAll, runEditor } from "./flushRegistry";
@@ -22,7 +27,7 @@ const webSupported = "showDirectoryPicker" in window;
 const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e7 ? 2 : 1)} MB`;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 
-type View = { k: "folder" } | { k: "all" } | { k: "fav" } | { k: "tag"; tag: string } | { k: "plugins" } | { k: "settings" };
+type View = { k: "folder" } | { k: "all" } | { k: "fav" } | { k: "tag"; tag: string } | { k: "plugins" } | { k: "settings" } | { k: "gallery" } | { k: "recent" };
 
 function Tree({ nodes, current, colors, onFolder, onNote }: { nodes: TreeNode[]; current: string; colors: Record<string, { color?: string }>; onFolder: (p: string) => void; onNote: (n: TreeNode) => void }) {
   return (
@@ -54,6 +59,8 @@ const notePaths = (nodes: TreeNode[], out: string[] = []) => {
   for (const n of nodes) { if (n.kind === "note") out.push(n.path); else notePaths(n.children ?? [], out); }
   return out;
 };
+/** The sidebar lists folders only; notes are in the note list next to it. */
+const foldersOnly = (nodes: TreeNode[]): TreeNode[] => nodes.filter((n) => n.kind === "folder").map((n) => ({ ...n, children: foldersOnly(n.children ?? []) }));
 const countNotes = (n: TreeNode): number => (n.children ?? []).reduce((a, c) => a + (c.kind === "note" ? 1 : countNotes(c)), 0);
 
 export default function App() {
@@ -67,7 +74,8 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [lib, setLib] = useState<LibraryIndex | null>(null);
   const [, setVer] = useState(0);
-  const [view, setView] = useState<View>({ k: "folder" });
+  const [view, setView] = useState<View>({ k: "all" });
+  const [thumbV, setThumbV] = useState<Record<string, number>>({}); // bumped when a note's preview picture was renewed
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"recent" | "name">("recent");
   const [active, setActive] = useState(0);
@@ -97,7 +105,8 @@ export default function App() {
     ph.load().catch((e) => setError(msg(e))); // enabled plugins start in the background; the library never waits for them
     const l = new LibraryIndex(v.fs);
     await l.load();
-    setLib(l); setVault(v); setVaultName(name); setDir(""); setOpen(null); setView({ k: "folder" }); setQuery("");
+    setCustomVault(v.fs); // templates the user added live in this vault
+    setLib(l); setVault(v); setVaultName(name); setDir(""); setOpen(null); setView({ k: "all" }); setQuery("");
     const t = await v.tree();
     setTree(t);
     l.sync(notePaths(t)).catch((e) => setError(msg(e))); // incremental, in the background
@@ -117,6 +126,7 @@ export default function App() {
     else await pickWeb();
   };
   const openNote = (path: string) => {
+    if (!["all", "recent", "fav", "tag", "folder"].includes(view.k)) setView({ k: "all" }); // the note list stays next to the note
     setDir(dirOf(path));
     setOpen({ name: path.slice(path.lastIndexOf("/") + 1, -NOTE_EXT.length), path, kind: "note" });
   };
@@ -124,14 +134,14 @@ export default function App() {
     if (!vault) return;
     let last: string | null = null;
     try { last = localStorage.getItem("pen.lastTemplate"); } catch { /* ignore */ }
-    const pref = getPrefs((id) => TEMPLATES.some((x) => x.id === id)).defaultTemplate; // Settings: "ask", "" (blank) or a template id
+    const pref = getPrefs((id) => allTemplates().some((x) => x.id === id)).defaultTemplate; // Settings: "ask", "" (blank) or a template id
     let t: string | null;
     if (pref === "ask") {
       t = await dlg.pickTemplate("New note: choose a page", last ?? DEFAULT_TEMPLATE, "Create note", true); // "" = unlimited blank canvas, null = cancelled
       if (t === null) return;
       try { localStorage.setItem("pen.lastTemplate", t); } catch { /* ignore */ }
     } else t = pref;
-    run(async () => { const p = await vault.createNote(dir, "Untitled", t ? { t, n: 1 } : null); await lib?.refreshPath(p); openNote(p); });
+    run(async () => { const p = await vault.createNote(dir, "Untitled", t ? { t, n: 1, ...(templateOf(t).h !== PAGE_H ? { h: templateOf(t).h } : {}) } : null); await lib?.refreshPath(p); openNote(p); });
   };
   /** Whole-vault operations must not race with a note that is still saving: close the open note and wait for its final save. */
   const quiet = async () => {
@@ -196,14 +206,14 @@ export default function App() {
     if (cmd === "change-vault") changeVault().catch((e) => setError(msg(e)));
     if (cmd === "backup") backup();
     if (cmd === "restore") restore();
-    if (cmd === "find") { if (openRef.current) flushAll().finally(() => { setOpen(null); setTimeout(focusSearch, 60); }); else focusSearch(); }
+    if (cmd === "find") focusSearch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [vault, dir, lib]);
   useEffect(() => { // Ctrl/Cmd+K: jump to search from anywhere (leaves the open note, saving it first)
     const h = (e: KeyboardEvent) => {
       if (!((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) return;
       e.preventDefault();
-      if (openRef.current) flushAll().finally(() => { setOpen(null); setTimeout(focusSearch, 60); }); else focusSearch();
+      focusSearch();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -234,9 +244,13 @@ export default function App() {
   const sel = Math.min(active, Math.max(0, (hits?.length ?? 1) - 1));
   const byName = (a: NoteMeta, b: NoteMeta) => a.title.localeCompare(b.title);
   const byRecent = (a: NoteMeta, b: NoteMeta) => b.updatedAt - a.updatedAt;
-  const flat: NoteMeta[] = lib && (view.k === "all" || view.k === "fav" || view.k === "tag")
-    ? [...lib.notes.values()].filter((n) => view.k === "all" || (view.k === "fav" ? n.favorite : n.tags.some((t) => t.toLowerCase() === (view as { tag: string }).tag.toLowerCase()))).sort(sort === "name" ? byName : byRecent)
+  const weekAgo = Date.now() - 7 * 864e5;
+  const flat: NoteMeta[] = lib && (view.k === "all" || view.k === "recent" || view.k === "fav" || view.k === "tag")
+    ? [...lib.notes.values()].filter((n) => view.k === "all" || (view.k === "recent" ? n.updatedAt >= weekAgo : view.k === "fav" ? n.favorite : n.tags.some((t) => t.toLowerCase() === (view as { tag: string }).tag.toLowerCase()))).sort(sort === "name" ? byName : byRecent)
     : [];
+  const isLib = ["all", "recent", "fav", "tag", "folder"].includes(view.k);
+  const fmtDate = (t: number) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const listTitle = view.k === "folder" ? (dir ? dir.slice(dir.lastIndexOf("/") + 1) : "Library") : view.k === "all" ? "All Notes" : view.k === "recent" ? "Recents" : view.k === "fav" ? "Favorites" : view.k === "tag" ? `#${view.tag}` : "";
   const hereRaw = find(tree, dir) ?? [];
   const here = [...hereRaw.filter((n) => n.kind === "folder"), ...hereRaw.filter((n) => n.kind === "note").sort((a, b) => {
     const A = lib?.notes.get(a.path), B = lib?.notes.get(b.path);
@@ -258,38 +272,71 @@ export default function App() {
   const editTags = async (path: string, current: string[]) => { const v = await dlg.ask("Tags (comma-separated)", current.join(", "), "Save"); if (v !== null) lib?.setTags(path, v.split(",")); };
   const pickColor = async (path: string) => { const v = await dlg.choose("Folder color", COLORS, "Set color"); if (v !== null) lib?.setFolderColor(path, v || null); };
 
-  const noteCard = (n: { name: string; path: string }, meta?: NoteMeta) => (
-    <li key={n.path} className="card note">
-      <button className="face" onClick={() => openNote(n.path)}>
-        <span className="kind">Note{meta && dirOf(n.path) && view.k !== "folder" ? ` · ${dirOf(n.path)}` : ""}</span>
-        <span className="name">{n.name}</span>
-        <span className="cmeta">{meta ? <TagChips tags={meta.tags} onTag={(t) => goView({ k: "tag", tag: t })} /> : null}{meta && <span className="ago">Edited {timeAgo(meta.updatedAt)}</span>}</span>
+  const noteMenu = async (n: { name: string; path: string }, meta?: NoteMeta) => {
+    const v = await dlg.choose(`“${n.name}”`, [{ value: "rename", label: "Rename" }, { value: "move", label: "Move to folder…" }, { value: "tags", label: "Tags…" }, { value: "del", label: "Delete" }], "Do it");
+    if (v === "rename") rename({ ...n, kind: "note" }); else if (v === "move") move(n); else if (v === "tags") editTags(n.path, meta?.tags ?? []); else if (v === "del") del(n);
+  };
+  const folderMenu = async (n: { name: string; path: string }) => {
+    const v = await dlg.choose(`“${n.name}”`, [{ value: "rename", label: "Rename" }, { value: "move", label: "Move…" }, { value: "color", label: "Color…" }, { value: "del", label: "Delete" }], "Do it");
+    if (v === "rename") rename({ ...n, kind: "folder" }); else if (v === "move") move(n); else if (v === "color") pickColor(n.path); else if (v === "del") del(n);
+  };
+  const libMenu = async () => {
+    const v = await dlg.choose("Library", [{ value: "folder", label: "New folder" }, { value: "recent", label: "Sort: most recent first" }, { value: "name", label: "Sort: by name" }], "Do it");
+    if (v === "folder") newFolder(); else if (v === "recent" || v === "name") setSort(v);
+  };
+  /** New note from the Gallery: starts with that template. */
+  const noteWith = (id: string) => run(async () => {
+    const p = await vault.createNote(dir, "Untitled", { t: id, n: 1, ...(templateOf(id).h !== PAGE_H ? { h: templateOf(id).h } : {}) });
+    await lib?.refreshPath(p); setView({ k: "all" }); openNote(p);
+  });
+
+  const noteRow = (n: { name: string; path: string }, meta?: NoteMeta) => (
+    <li key={n.path} className={`nrow${open?.path === n.path ? " on" : ""}`}>
+      <button className="nrow-main" onClick={() => openNote(n.path)}>
+        <NoteThumb fs={vault.fs} path={n.path} v={thumbV[n.path] ?? 0} />
+        <span className="nrow-text">
+          <span className="nrow-title">{n.name}</span>
+          <span className="nrow-date">{meta ? fmtDate(meta.updatedAt) : ""}{meta && dirOf(n.path) && view.k !== "folder" ? ` · ${dirOf(n.path)}` : ""}</span>
+          {meta && meta.tags.length > 0 && <TagChips tags={meta.tags} onTag={(t) => goView({ k: "tag", tag: t })} />}
+        </span>
       </button>
-      <span className="cstar">{meta && <Star on={meta.favorite} onClick={() => lib!.toggleFavorite(n.path)} />}</span>
-      <div className="acts">
-        <button onClick={() => rename({ ...n, kind: "note" })}>Rename</button>
-        <button onClick={() => move(n)}>Move</button>
-        <button onClick={() => editTags(n.path, meta?.tags ?? [])}>Tags</button>
-        <button onClick={() => del(n)}>Delete</button>
-      </div>
+      <span className="nrow-acts">
+        {meta && <Star on={meta.favorite} onClick={() => lib!.toggleFavorite(n.path)} />}
+        <button className="ico" aria-label={`Options for ${n.name}`} title="Rename, move, tags, delete" onClick={() => noteMenu(n, meta)}><Icon name="more" size={18} /></button>
+      </span>
     </li>
   );
 
   return (
-    <div className="app">
-      <aside className="side">
-        <h1>{vaultName}</h1>
-        <button className={!open && view.k === "all" ? "on root" : "root"} onClick={() => goView({ k: "all" })}>All notes</button>
-        <button className={!open && view.k === "fav" ? "on root" : "root"} onClick={() => goView({ k: "fav" })}>★ Favorites</button>
+    <div className={`app nb${isLib ? "" : " nb-two"}`}>
+      <aside className="side nb-side">
+        <div className="nb-side-top">
+          <button className={`ico${view.k === "settings" ? " on" : ""}`} aria-label="Settings" title="Settings…" onClick={() => goView({ k: "settings" })}><Icon name="gear" /></button>
+          <span className="nb-vault" title={vaultName}>{vaultName}</span>
+        </div>
+        <div className="nb-search">
+          <input ref={searchEl} type="search" placeholder="Search" aria-label="Search notes (Ctrl/Cmd+K)" title="Search notes, tags and text (Ctrl/Cmd+K)" value={query}
+            onChange={(e) => { setQuery(e.target.value); setActive(0); if (!isLib) setView({ k: "all" }); }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") { setQuery(""); (e.target as HTMLInputElement).blur(); }
+              else if (hits && e.key === "ArrowDown") { e.preventDefault(); setActive(Math.min(sel + 1, hits.length - 1)); }
+              else if (hits && e.key === "ArrowUp") { e.preventDefault(); setActive(Math.max(sel - 1, 0)); }
+              else if (hits && e.key === "Enter" && hits[sel]) openNote(hits[sel].note.path);
+            }} />
+        </div>
+        <nav className="nb-nav">
+          <button className={isLib ? "on" : ""} onClick={() => goView({ k: "all" })}><Icon name="notes" size={18} /><span>Notes</span><small>{lib?.notes.size ?? 0}</small></button>
+          <button className={view.k === "gallery" ? "on" : ""} onClick={() => goView({ k: "gallery" })}><Icon name="gallery" size={18} /><span>Gallery</span></button>
+        </nav>
         <div className="tree-wrap">
-          <h2 className="sec">Folders</h2>
-          <button className={!open && view.k === "folder" && dir === "" ? "on root" : "root"} onClick={() => goDir("")}>Library</button>
-          <Tree nodes={tree} current={view.k === "folder" ? dir : "\0"} colors={lib?.folders ?? {}} onFolder={goDir} onNote={(n) => openNote(n.path)} />
+          <div className="nb-sec"><h2 className="sec">Folders</h2><button className="ico" aria-label="New folder" title="New folder" onClick={newFolder}><Icon name="folderPlus" size={18} /></button></div>
+          <button className={view.k === "folder" && dir === "" ? "on root" : "root"} onClick={() => goDir("")}>Library</button>
+          <Tree nodes={foldersOnly(tree)} current={view.k === "folder" ? dir : "\0"} colors={lib?.folders ?? {}} onFolder={goDir} onNote={(n) => openNote(n.path)} />
           {tags.length > 0 && (
             <>
               <h2 className="sec">Tags</h2>
               <div className="chips side-tags">
-                {tags.map(([t, c]) => <button key={t} className={`chip${view.k === "tag" && view.tag.toLowerCase() === t.toLowerCase() && !open ? " on" : ""}`} onClick={() => goView({ k: "tag", tag: t })}>#{t} <small>{c}</small></button>)}
+                {tags.map(([t, c]) => <button key={t} className={`chip${view.k === "tag" && view.tag.toLowerCase() === t.toLowerCase() ? " on" : ""}`} onClick={() => goView({ k: "tag", tag: t })}>#{t} <small>{c}</small></button>)}
               </div>
             </>
           )}
@@ -299,50 +346,30 @@ export default function App() {
           {window.pen && <button onClick={backup}>Back up vault to zip…</button>}
           {window.pen && <button onClick={restore}>Restore from backup…</button>}
           <button onClick={cleanup}>Clean up unused files…</button>
-          <button className={!open && view.k === "plugins" ? "on" : ""} onClick={() => goView({ k: "plugins" })}>Plugins…</button>
-          <button className={!open && view.k === "settings" ? "on" : ""} onClick={() => goView({ k: "settings" })}>Settings…</button>
+          <button className={view.k === "plugins" ? "on" : ""} onClick={() => goView({ k: "plugins" })}>Plugins…</button>
           <button onClick={() => changeVault().catch((e) => setError(msg(e)))}>Change notes folder…</button>
         </div>
       </aside>
-      <main className="main">
-        {open ? (
-          <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} choose={dlg.choose} confirm={dlg.confirm} pickTemplate={dlg.pickTemplate} plugins={plugins!} />
-        ) : view.k === "settings" ? (
-          <SettingsView confirm={dlg.confirm} />
-        ) : view.k === "plugins" && plugins ? (
-          <>
-            {notice && <p className="notice" role="status">{notice}</p>}
-            {error && <p className="error" role="alert">{error}</p>}
-            <PluginsView host={plugins} confirm={dlg.confirm} onError={setError} onNotice={setNotice} />
-          </>
-        ) : (
-          <>
-            <header className="bar">
-              <nav className="crumbs">
-                {view.k === "folder" ? (
-                  <>
-                    <button onClick={() => goDir("")}>{vaultName}</button>
-                    {crumbs.map((c, i) => <button key={i} onClick={() => goDir(crumbs.slice(0, i + 1).join("/"))}>/ {c}</button>)}
-                  </>
-                ) : <strong className="vtitle">{view.k === "all" ? "All notes" : view.k === "fav" ? "★ Favorites" : view.k === "tag" ? `#${view.tag}` : ""}</strong>}
-              </nav>
-              <div className="row">
-                <input ref={searchEl} className="search" type="search" placeholder="Search notes, tags and text…  (Ctrl/Cmd+K)" aria-label="Search notes" value={query}
-                  onChange={(e) => { setQuery(e.target.value); setActive(0); }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") { setQuery(""); (e.target as HTMLInputElement).blur(); }
-                    else if (hits && e.key === "ArrowDown") { e.preventDefault(); setActive(Math.min(sel + 1, hits.length - 1)); }
-                    else if (hits && e.key === "ArrowUp") { e.preventDefault(); setActive(Math.max(sel - 1, 0)); }
-                    else if (hits && e.key === "Enter" && hits[sel]) openNote(hits[sel].note.path);
-                  }} />
-                <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as "recent" | "name")}><option value="recent">Recent</option><option value="name">Name</option></select>
-                <button onClick={newFolder}>New folder</button>
-                <button className="primary" onClick={newNote}>New note</button>
-              </div>
-            </header>
-            {notice && <p className="notice" role="status">{notice}</p>}
-            {lib?.syncing && <p className="notice">Indexing notes… {lib.syncing.done}/{lib.syncing.total}</p>}
-            {error && <p className="error" role="alert">{error}</p>}
+
+      {isLib && (
+        <section className="nb-list" aria-label="Notes">
+          <div className="nb-list-top">
+            <button className="ico" aria-label="More" title="New folder, sort order" onClick={libMenu}><Icon name="more" /></button>
+            <button className="primary nb-new" onClick={newNote}>+ New</button>
+          </div>
+          <div className="nb-title-row">
+            {view.k === "folder" && dir !== "" && <button className="ico" aria-label="Up one folder" title="Up one folder" onClick={() => goDir(dirOf(dir))}><Icon name="chevUp" size={18} /></button>}
+            <h2 className="nb-list-title">{listTitle}</h2>
+          </div>
+          <div className="nb-tabs" role="tablist" aria-label="Which notes">
+            <button role="tab" aria-selected={view.k === "all" || view.k === "folder" || view.k === "tag"} onClick={() => goView({ k: "all" })}>All Notes</button>
+            <button role="tab" aria-selected={view.k === "recent"} onClick={() => goView({ k: "recent" })}>Recents</button>
+            <button role="tab" aria-selected={view.k === "fav"} onClick={() => goView({ k: "fav" })}>Favorites</button>
+          </div>
+          {notice && <p className="notice" role="status">{notice}</p>}
+          {lib?.syncing && <p className="notice">Indexing notes… {lib.syncing.done}/{lib.syncing.total}</p>}
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="nb-scroll">
             {hits ? (
               <>
                 <p className="notice" role="status">{hits.length ? `${hits.length} note${hits.length > 1 ? "s" : ""} found` : "No notes match."}</p>
@@ -361,31 +388,44 @@ export default function App() {
               </>
             ) : view.k === "folder" ? (
               <>
-                {here.length === 0 && <p className="empty">This folder is empty. Create a note to start writing.</p>}
-                <ul className="grid">
+                {here.length === 0 && <p className="empty">This folder is empty. Press + New to start writing.</p>}
+                <ul className="nlist">
                   {here.map((n) => n.kind === "folder" ? (
-                    <li key={n.path} className="card folder" style={lib?.folders[n.path]?.color ? { borderLeft: `4px solid ${lib.folders[n.path].color}` } : undefined}>
-                      <button className="face" onClick={() => goDir(n.path)}>
-                        <span className="kind">Folder · {countNotes(n)} note{countNotes(n) === 1 ? "" : "s"}</span>
-                        <span className="name">{n.name}</span>
+                    <li key={n.path} className="nrow folder">
+                      <button className="nrow-main" onClick={() => goDir(n.path)}>
+                        <span className="nthumb blank" style={lib?.folders[n.path]?.color ? { color: lib.folders[n.path].color } : undefined} aria-hidden><Icon name="folderPlus" size={22} /></span>
+                        <span className="nrow-text"><span className="nrow-title">{n.name}</span><span className="nrow-date">{countNotes(n)} note{countNotes(n) === 1 ? "" : "s"}</span></span>
                       </button>
-                      <div className="acts">
-                        <button onClick={() => rename({ ...n, kind: "folder" })}>Rename</button>
-                        <button onClick={() => move(n)}>Move</button>
-                        <button onClick={() => pickColor(n.path)}>Color</button>
-                        <button onClick={() => del(n)}>Delete</button>
-                      </div>
+                      <span className="nrow-acts"><button className="ico" aria-label={`Options for ${n.name}`} onClick={() => folderMenu(n)}><Icon name="more" size={18} /></button></span>
                     </li>
-                  ) : noteCard(n, lib?.notes.get(n.path)))}
+                  ) : noteRow(n, lib?.notes.get(n.path)))}
                 </ul>
               </>
             ) : (
               <>
-                {flat.length === 0 && <p className="empty">{view.k === "fav" ? "No favorites yet. Tap ☆ on a note." : view.k === "tag" ? "No notes have this tag." : lib?.syncing ? "" : "No notes yet."}</p>}
-                <ul className="grid">{flat.map((m) => noteCard({ name: m.title, path: m.path }, m))}</ul>
+                {flat.length === 0 && <p className="empty">{view.k === "fav" ? "No favorites yet. Tap ☆ on a note." : view.k === "tag" ? "No notes have this tag." : view.k === "recent" ? "Nothing edited in the last 7 days." : lib?.syncing ? "" : "No notes yet. Press + New."}</p>}
+                <ul className="nlist">{flat.map((m) => noteRow({ name: m.title, path: m.path }, m))}</ul>
               </>
             )}
+          </div>
+        </section>
+      )}
+
+      <main className={`main nb-main${open ? " has-note" : ""}`}>
+        {open ? (
+          <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} onThumb={(p) => setThumbV((m) => ({ ...m, [p]: (m[p] ?? 0) + 1 }))} choose={dlg.choose} confirm={dlg.confirm} pickTemplate={dlg.pickTemplate} plugins={plugins!} />
+        ) : view.k === "settings" ? (
+          <SettingsView confirm={dlg.confirm} />
+        ) : view.k === "gallery" ? (
+          <GalleryView onUse={noteWith} confirm={dlg.confirm} ask={dlg.ask} />
+        ) : view.k === "plugins" && plugins ? (
+          <>
+            {notice && <p className="notice" role="status">{notice}</p>}
+            {error && <p className="error" role="alert">{error}</p>}
+            <PluginsView host={plugins} confirm={dlg.confirm} onError={setError} onNotice={setNotice} />
           </>
+        ) : (
+          <div className="nb-empty"><Icon name="notes" size={44} /><p>Select a note, or press <b>+ New</b> to start one.</p></div>
         )}
       </main>
       {dlg.node}

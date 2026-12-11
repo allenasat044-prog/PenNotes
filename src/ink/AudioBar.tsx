@@ -21,13 +21,11 @@ export default function AudioBar({ recs, audio, onStart, onStop, onDelete, onErr
   const dur = loaded ? P.rec!.durationMs : cur?.durationMs ?? 0;
   const guard = (f: () => Promise<void>) => f().catch((e) => onError(e instanceof Error ? e.message : String(e)));
 
+  const recording = R.state === "recording" || R.state === "stopping";
+  if (!recording && !cur) return null; // nothing to show: the microphone button in the toolbar starts a recording
   return (
     <div className="audio-bar" role="group" aria-label="Audio recording">
-      {R.state === "recording" || R.state === "stopping" ? (
-        <button className="rec on" disabled={R.state === "stopping"} onClick={onStop}><i className="dot" />Stop <span className="clock">{fmt(R.elapsed())}</span></button>
-      ) : (
-        <button className="rec" disabled={R.state === "starting"} onClick={onStart} title="Record audio; your writing is time-stamped so it can be replayed with the sound">● Record</button>
-      )}
+      {recording && <button className="rec on" disabled={R.state === "stopping"} onClick={onStop}><i className="dot" />Stop <span className="clock">{fmt(R.elapsed())}</span></button>}
       {cur && (
         <>
           <select aria-label="Recording" value={cur.id} onChange={(e) => setSel(e.target.value)}>

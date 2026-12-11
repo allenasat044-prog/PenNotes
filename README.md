@@ -40,7 +40,9 @@ A finite page: you can only write on the page, here the "Haunted house" October 
 - **Ink:** pressure-sensitive pen and highlighter (perfect-freehand), eraser (part of stroke / whole stroke), hold-still-to-snap to a line or circle, palm rejection (fingers pan and pinch-zoom, pen and mouse draw), undo and redo.
 - **Precise selection:** the Select tool cuts strokes exactly along your loop. Only the part of a stroke inside the loop is selected; the rest stays where it is. Text boxes and pictures are selected when at least half of them is inside the loop. Move, scale, delete, cut, copy and paste work on that selection, and cutting + moving is one undo step.
 - **Text boxes you can resize:** double-click a text box (or create one) and drag the blue handle on its right edge to set the width; the text wraps to the new width.
-- **Page templates:** 11 Flexcil A4 pages (lined, grid, legal pad in white / yellow / dark, two October themes). A template note is a finite page area: you can only write on the pages. Multiple pages per note.
+- **Page templates:** 12 built-in pages (Flexcil A4 lined, grid and legal pad in white / yellow / dark, two October themes, plus a blue college-ruled US Letter page). A template note is a finite page area: you can only write on the pages. Multiple pages per note, with a page navigator.
+- **Your own templates:** add a PDF (its first page) or a picture as a template. The page takes the proportions of the file (A4, Letter, landscape...), is stored in your notes folder and shows up under "My templates".
+- **Notability-style layout:** sidebar (search, Notes, Gallery, folders), a note list with preview pictures and Recents / Favorites tabs, and the note with a floating tool pill. The Gallery shows every template.
 - **Infinite canvas:** "Blank" notes have no page edge (zoom 2 % to 800 %), fast with 10,000+ strokes.
 - **PDF:** import PDFs, write on the pages, export the annotated PDF (ink stays vector).
 - **Audio:** record while you write, tap your writing with Listen to hear what was said at that moment.
@@ -180,7 +182,9 @@ The first start asks you to pick the notes folder. Other commands:
 ## Using the app
 - **New note** asks for a page template (or "Blank, unlimited canvas"), or uses the page you chose in Settings. Your last pick in the picker is remembered.
 - In a note the toolbar is made of icons (hover for the name and shortcut): Pen, Highlighter, Eraser, Select, Text, Listen; then colours, widths and Snap shapes; on the right full-screen, Template, add page, remove page, Export, Insert, Undo and Redo. With the Select tool a trash icon deletes the selection. Plugin tools (for example Laser) appear after Listen.
-- **Template** (the page icon) changes the template of the current note or goes back to Blank. The app asks first if writing would be hidden or the paper turns light/dark.
+- **Template** (the page icon) changes the template of the current note or goes back to Blank. The app asks first if writing would be hidden or the paper turns light/dark. Pages of another size (for example Letter) can only be chosen while the note is still empty.
+- **+ Add my own template…** (at the bottom of the template picker, or **+ Add template** in the Gallery): choose a PDF or a picture. In the Gallery you can also rename or delete your templates and start a note with any template (**Use**).
+- **Sidebar button** (top left of the note) hides the sidebar and note list so the page fills the window; the page navigator (bottom right) jumps between pages.
 - **Insert** (the picture icon) adds an image or a PDF (you can also paste or drag files in). PDFs cannot be added to a template note.
 - **Back up vault to zip…**, **Restore from backup…**, **Clean up unused files…**, **Plugins…**, **Settings…** and **Change notes folder…** are at the bottom of the sidebar.
 - Fingers pan (one) and zoom (two); Space+drag or the middle mouse button pans; the wheel pans; Ctrl/Cmd+wheel zooms.

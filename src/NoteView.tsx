@@ -7,12 +7,13 @@ import { AudioService } from "./vault/audio";
 import { NoteSession, type OpenInfo, type Op, type SaveStatus } from "./vault/noteStore";
 import InkCanvas from "./ink/InkCanvas";
 import type { PluginHost } from "./plugins/host";
-import { registerFlush, flushAll } from "./flushRegistry";
+import { registerFlush } from "./flushRegistry";
+import { THUMB_DIR, thumbPath } from "./vault/thumbs";
 
 // Back: flushAll() commits typed text, finishes any recording, then saves the journal
 const label: Record<SaveStatus, string> = { saved: "Saved", saving: "Saving…", unsaved: "Unsaved changes" };
 
-export default function NoteView({ vault, path, title, onClose, onSaved, choose, confirm, pickTemplate, plugins }: { vault: Vault; path: string; title: string; onClose: () => void; onSaved?: (path: string) => void; choose: (title: string, options: { value: string; label: string }[], ok?: string) => Promise<string | null>; confirm: (title: string, body: string, ok?: string) => Promise<boolean>; pickTemplate: (title: string, current: string, ok?: string, blank?: boolean) => Promise<string | null>; plugins: PluginHost }) {
+export default function NoteView({ vault, path, title, onSaved, onThumb, choose, confirm, pickTemplate, plugins }: { vault: Vault; path: string; title: string; onClose: () => void; onSaved?: (path: string) => void; onThumb?: (path: string) => void; choose: (title: string, options: { value: string; label: string }[], ok?: string) => Promise<string | null>; confirm: (title: string, body: string, ok?: string) => Promise<boolean>; pickTemplate: (title: string, current: string, ok?: string, blank?: boolean) => Promise<string | null>; plugins: PluginHost }) {
   const savedRef = useRef(onSaved); savedRef.current = onSaved;
   const [info, setInfo] = useState<OpenInfo | null>(null);
   const [status, setStatus] = useState<SaveStatus>("saved");
@@ -25,6 +26,7 @@ export default function NoteView({ vault, path, title, onClose, onSaved, choose,
   const audio = useMemo(() => new AudioService(vault.fs), [vault]);
   useEffect(() => () => audio.dispose(), [audio]); // releases the microphone if the note is left mid-recording
   const [notice, setNotice] = useState("");
+  const saveThumb = async (png: Uint8Array) => { try { await vault.fs.mkdir(THUMB_DIR); await vault.fs.writeBytes(thumbPath(path), png); onThumb?.(path); } catch { /* previews are optional */ } };
 
   useEffect(() => {
     let alive = true;
@@ -37,14 +39,10 @@ export default function NoteView({ vault, path, title, onClose, onSaved, choose,
 
   return (
     <section className="note">
-      <header className="note-bar">
-        <button onClick={async () => { await flushAll().catch(() => {}); onClose(); }}>Back to library</button>
-        <h2>{title}</h2>
-        <span className={`status ${status}`} role="status">{label[status]}</span>
-      </header>
+      <span className={`nb-status status ${status}`} role="status" title={title}>{label[status]}</span>
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
-      {info && <InkCanvas initial={info.strokes} initialItems={info.items} recordings={info.recordings} audio={audio} onRec={(c) => sess.current?.recordMeta(c)} media={media} pdfs={pdfs} exportName={title} choose={choose} confirm={confirm} pickTemplate={pickTemplate} setup={info.setup} onSetup={(st) => sess.current?.setPageSetup(st)} plugins={plugins} onNotice={setNotice} onError={setError} view={info.view} onOp={(op: Op) => sess.current?.record(op)} onView={(v: View) => sess.current?.setView(v)} />}
+      {info && <InkCanvas initial={info.strokes} initialItems={info.items} recordings={info.recordings} audio={audio} onRec={(c) => sess.current?.recordMeta(c)} media={media} pdfs={pdfs} exportName={title} choose={choose} confirm={confirm} pickTemplate={pickTemplate} setup={info.setup} onSetup={(st) => sess.current?.setPageSetup(st)} plugins={plugins} onThumb={saveThumb} onNotice={setNotice} onError={setError} view={info.view} onOp={(op: Op) => sess.current?.record(op)} onView={(v: View) => sess.current?.setView(v)} />}
     </section>
   );
 }

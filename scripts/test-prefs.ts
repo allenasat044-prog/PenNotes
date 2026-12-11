@@ -8,7 +8,7 @@ ok(JSON.stringify(normalizePrefs(null)) === JSON.stringify(DEFAULT_PREFS), "noth
 ok(JSON.stringify(normalizePrefs("junk")) === JSON.stringify(DEFAULT_PREFS) && JSON.stringify(normalizePrefs([1, 2])) === JSON.stringify(DEFAULT_PREFS), "wrong types -> defaults");
 {
   const p = normalizePrefs({ theme: "purple", fingerDraws: "yes", pressureCurve: "x", palmMs: 12345, holdMs: -1, defaultTemplate: 5 });
-  ok(p.theme === "system" && p.fingerDraws === false && p.pressureCurve === "normal" && p.palmMs === 600 && p.holdMs === 600 && p.defaultTemplate === "ask", "invalid values fall back one by one");
+  ok(p.theme === "dark" && p.fingerDraws === false && p.pressureCurve === "normal" && p.palmMs === 600 && p.holdMs === 600 && p.defaultTemplate === "ask", "invalid values fall back one by one");
   const q = normalizePrefs({ theme: "dark", fingerDraws: true, pressureCurve: "firm", palmMs: 0, holdMs: 900, defaultTemplate: "grid-dark" }, (id) => id === "grid-dark");
   ok(q.theme === "dark" && q.fingerDraws && q.pressureCurve === "firm" && q.palmMs === 0 && q.holdMs === 900 && q.defaultTemplate === "grid-dark", "valid values are kept (palm Off = 0 is valid)");
   ok(normalizePrefs({ defaultTemplate: "gone" }, () => false).defaultTemplate === "ask" && normalizePrefs({ defaultTemplate: "" }).defaultTemplate === "", "unknown default template -> ask; blank canvas is allowed");
@@ -40,11 +40,11 @@ ok(JSON.stringify(normalizePrefs("junk")) === JSON.stringify(DEFAULT_PREFS) && J
 }
 {
   _clearCache(); mem.clear();
-  ok(getPrefs().theme === "system", "first run: defaults");
+  ok(getPrefs().theme === "dark", "first run: defaults");
   setPrefs({ theme: "dark", fingerDraws: true });
   ok(JSON.parse(mem.get("pen.prefs")!).theme === "dark", "changes are stored");
   _clearCache(); ok(getPrefs().theme === "dark" && getPrefs().fingerDraws === true, "and read back after a restart");
-  mem.set("pen.prefs", "{broken"); _clearCache(); ok(getPrefs().theme === "system", "damaged storage -> defaults");
+  mem.set("pen.prefs", "{broken"); _clearCache(); ok(getPrefs().theme === "dark", "damaged storage -> defaults");
   setPrefs({ palmMs: 1000, keys: { ...DEFAULT_KEYS, pen: "KeyQ" } }); resetPrefs();
   ok(JSON.stringify(getPrefs()) === JSON.stringify(DEFAULT_PREFS), "reset restores every default");
 }

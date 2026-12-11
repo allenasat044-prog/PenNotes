@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
-import { GROUPS, TEMPLATES } from "../templates/catalog";
-import { THUMBS } from "../templates/thumbs";
+import { allTemplates, groupNames, subscribeTemplates } from "../templates/catalog";
+import { addCustomTemplate, thumbOf } from "../templates/custom";
 
 export interface Opt { value: string; label: string }
 type Req =
@@ -26,6 +26,15 @@ function DialogView({ req, done }: { req: Req; done: (v: unknown) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [val, setVal] = useState(req.kind === "text" ? req.value : req.kind === "choice" ? req.options[0]?.value ?? "" : req.kind === "template" ? req.current : "");
   useEffect(() => { ref.current?.showModal(); }, []);
+  const [, bump] = useState(0), [busy, setBusy] = useState(false), [tplMsg, setTplMsg] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => subscribeTemplates(() => bump((n) => n + 1)), []);
+  const addOwn = async (f: File | undefined) => { // "Add my own template": a PDF or a picture becomes a page
+    if (!f) return;
+    setBusy(true); setTplMsg("");
+    try { const t = await addCustomTemplate(f); setVal(t.id); } catch (e) { setTplMsg(e instanceof Error ? e.message : String(e)); }
+    setBusy(false);
+  };
   const cancel = () => done(req.kind === "confirm" ? false : null);
   const submit = (e: React.FormEvent) => { e.preventDefault(); done(req.kind === "confirm" ? true : req.kind === "text" ? val.trim() : val); };
   return (
@@ -53,20 +62,27 @@ function DialogView({ req, done }: { req: Req; done: (v: unknown) => void }) {
                 </div>
               </section>
             )}
-            {GROUPS.map((g) => (
+            {groupNames().map((g) => (
               <section key={g}>
                 <h4>{g}</h4>
                 <div className="tpl-grid">
-                  {TEMPLATES.filter((t) => t.group === g).map((t) => (
+                  {allTemplates().filter((t) => t.group === g).map((t) => (
                     <label key={t.id} className={`tpl${val === t.id ? " on" : ""}`}>
                       <input type="radio" name="tpl" value={t.id} checked={val === t.id} onChange={() => setVal(t.id)} />
-                      <img className="tpl-img" src={THUMBS[t.id]} alt="" draggable={false} />
+                      {thumbOf(t.id) ? <img className="tpl-img" src={thumbOf(t.id)} alt="" draggable={false} /> : <span className="tpl-img" style={{ background: t.paper, aspectRatio: `794/${t.h}` }} />}
                       <span className="tpl-name">{t.name}</span>
                     </label>
                   ))}
                 </div>
               </section>
             ))}
+          </div>
+        )}
+        {req.kind === "template" && (
+          <div className="tpl-add">
+            <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} title="Use a PDF (first page) or a picture as your own page template">{busy ? "Adding…" : "+ Add my own template…"}</button>
+            <input ref={fileRef} type="file" hidden accept="application/pdf,image/*" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void addOwn(f); }} />
+            {tplMsg && <span className="error" role="alert">{tplMsg}</span>}
           </div>
         )}
         <div className="row end">

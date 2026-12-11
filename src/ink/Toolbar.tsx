@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { MAX_PAGES } from "../templates/pages";
 import Icon, { hasIcon, type IconName } from "../ui/icons";
 import { getPrefs, keyLabel } from "../prefs";
@@ -29,82 +30,121 @@ const TOOLS: { id: ToolName; label: string; key: string }[] = [
 ];
 
 interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void; dark: boolean; focus: { on: boolean; toggle: () => void };
+  rec: { recording: boolean; busy: boolean; toggle: () => void };
   tpl: { pages: number; canRemove: boolean; onPick: () => void; onAdd: () => void; onRemove: () => void };
   plugin?: { tools: { id: string; label: string; pluginName: string }[]; buttons: { plugin: string; id: string; label: string; title?: string; pluginName: string }[]; hasCommands: boolean; onButton: (plugin: string, id: string) => void; onCommands: () => void } }
 
-export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, hasPdf, onExport, dark, focus, tpl, plugin }: Props) {
+/** Tools in the order of the pill (like Notability): text, select, insert, pen, highlighter, eraser. */
+const PILL: (ToolName | "@insert")[] = ["text", "lasso", "@insert", "pen", "highlighter", "eraser"];
+const LABEL: Record<string, string> = Object.fromEntries(TOOLS.map((t) => [t.id, t.label]));
+
+export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, onExport, dark, focus, rec, tpl, plugin }: Props) {
   const hl = s.tool === "highlighter", drawing = s.tool === "pen" || hl;
   const pal = dark ? PEN_COLORS_DARK : PEN_COLORS, colors = hl ? HL_COLORS : pal, color = hl ? s.hlColor : s.penColor;
   const widths = hl ? HL_W : PEN_W, width = hl ? s.hlWidth : s.penWidth;
+  const keyOf = (id: string) => { const k = getPrefs().keys[id as "pen"]; return k ? ` (${keyLabel(k)})` : ""; };
+  const [menu, setMenu] = useState(false);
+  const menuEl = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const h = (e: PointerEvent) => { if (!menuEl.current?.contains(e.target as Node)) setMenu(false); };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(false); };
+    window.addEventListener("pointerdown", h, true); window.addEventListener("keydown", k);
+    return () => { window.removeEventListener("pointerdown", h, true); window.removeEventListener("keydown", k); };
+  }, [menu]);
+  const pick = (f: () => void) => () => { setMenu(false); f(); };
+  const tool = (id: string) => (
+    <button key={id} className="ico" aria-label={LABEL[id]} aria-pressed={s.tool === id} title={`${LABEL[id]}${keyOf(id)}`} onClick={() => patch({ tool: id })}><Icon name={id as IconName} /></button>
+  );
+  const isLaser = (id: string) => /(^|:)laser/.test(id);
   return (
-    <div className="toolbar" role="toolbar" aria-label="Drawing tools">
-      <div className="seg">
-        {TOOLS.map((t) => (
-          <button key={t.id} className="ico" aria-label={t.label} aria-pressed={s.tool === t.id} title={`${t.label}${getPrefs().keys[t.id as "pen"] ? ` (${keyLabel(getPrefs().keys[t.id as "pen"])})` : ""}`} onClick={() => patch({ tool: t.id })}>{hasIcon(t.id) ? <Icon name={t.id as IconName} /> : t.label}</button>
-        ))}
-        {plugin?.tools.map((t) => (
-          <button key={t.id} className={/(^|:)laser/.test(t.id) ? "ico" : undefined} aria-label={t.label} aria-pressed={s.tool === t.id} title={`${t.label} (plugin: ${t.pluginName})`} onClick={() => patch({ tool: t.id })}>{/(^|:)laser/.test(t.id) ? <Icon name="laser" /> : t.label}</button>
-        ))}
+    <div className="nb-top" role="toolbar" aria-label="Note tools">
+      <div className="nb-left">
+        <button className="ico" aria-pressed={focus.on} aria-label={focus.on ? "Show the sidebar" : "Hide the sidebar"} title={`${focus.on ? "Show the sidebar and note list again" : "Hide the sidebar and note list so the page fills the window"} (${keyLabel(getPrefs().keys.focus)})`} onClick={focus.toggle}><Icon name="sidebar" /></button>
       </div>
-      {drawing && (
-        <>
-          <div className="seg">
-            {colors.map((c) => (
-              <button key={c} className="sw" style={{ background: c }} aria-label={`Color ${c}`} aria-pressed={color === c} onClick={() => patch(hl ? { hlColor: c } : { penColor: c })} />
-            ))}
-          </div>
-          <div className="seg">
-            {widths.map((w) => (
-              <button key={w} className="wd" aria-label={`Width ${w}`} aria-pressed={width === w} onClick={() => patch(hl ? { hlWidth: w } : { penWidth: w })}>
-                <i style={{ width: Math.max(3, Math.min(20, w * (hl ? 0.55 : 1.8))), height: Math.max(3, Math.min(20, w * (hl ? 0.55 : 1.8))) }} />
-              </button>
-            ))}
-          </div>
-          <button aria-pressed={s.snap} className="toggle" title="Hold still at the end of a stroke to snap it to a straight line or circle" onClick={() => patch({ snap: !s.snap })}>Snap shapes</button>
-        </>
-      )}
-      {s.tool === "eraser" && (
-        <>
-          <div className="seg">
-            <button aria-pressed={s.eraserMode === "pixel"} onClick={() => patch({ eraserMode: "pixel" })}>Part of stroke</button>
-            <button aria-pressed={s.eraserMode === "stroke"} onClick={() => patch({ eraserMode: "stroke" })}>Whole stroke</button>
-          </div>
-          <div className="seg">
-            {ER_SIZES.map((z) => (
-              <button key={z} className="wd" aria-label={`Eraser size ${z}`} aria-pressed={s.eraserSize === z} onClick={() => patch({ eraserSize: z })}>
-                <i style={{ width: z * 0.7, height: z * 0.7, background: "transparent", border: "2px solid currentColor" }} />
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      {s.tool === "text" && (
-        <>
-          <div className="seg">
-            {pal.map((c) => (
-              <button key={c} className="sw" style={{ background: c }} aria-label={`Text color ${c}`} aria-pressed={s.textColor === c} onClick={() => patch({ textColor: c })} />
-            ))}
-          </div>
-          <div className="seg">
-            {TEXT_SIZES.map((z) => (
-              <button key={z} aria-label={`Text size ${z}`} aria-pressed={s.textSize === z} onClick={() => patch({ textSize: z })}>{z}</button>
-            ))}
-          </div>
-        </>
-      )}
-      {s.tool === "listen" && <span className="hint">Tap your writing to hear what was said when you wrote it</span>}
-      {s.tool === "lasso" && <button className="ico" disabled={!selCount} onClick={del} aria-label="Delete selection" title="Delete the selection (Delete, Backspace or Cmd/Ctrl+X)"><Icon name="trash" />{selCount ? <span className="ico-count">{selCount}</span> : null}</button>}
-      {plugin?.buttons.map((b) => <button key={b.plugin + b.id} title={b.title ?? `${b.label} (plugin: ${b.pluginName})`} onClick={() => plugin.onButton(b.plugin, b.id)}>{b.label}</button>)}
-      {plugin?.hasCommands && <button onClick={plugin.onCommands} title="Run a command added by a plugin">Commands…</button>}
-      <span className="grow" />
-      <button className="ico" aria-pressed={focus.on} aria-label={focus.on ? "Leave full-screen writing" : "Full-screen writing"} title={`${focus.on ? "Show the sidebar and title again" : "Hide the sidebar and title bar so the page fills the window"} (${keyLabel(getPrefs().keys.focus)})`} onClick={focus.toggle}><Icon name={focus.on ? "shrink" : "expand"} /></button>
-      <button className="ico" onClick={tpl.onPick} aria-label="Template" title="Template…: choose the page for this note (lined, grid, legal pad, themes) or go back to the unlimited canvas"><Icon name="template" /></button>
-      {tpl.pages > 0 && <button className="ico" onClick={tpl.onAdd} disabled={tpl.pages >= MAX_PAGES} aria-label="Add page" title="Add another page at the end"><Icon name="pageAdd" /></button>}
-      {tpl.canRemove && <button className="ico" onClick={tpl.onRemove} aria-label="Remove last page" title="Remove the last page (only while it is empty)"><Icon name="pageRemove" /></button>}
-      <button className="ico" onClick={onExport} aria-label="Export" title="Export…: save this note as a PNG image or a PDF"><Icon name="export" /></button>
-      <button className="ico" onClick={onImage} aria-label="Insert" title="Insert…: add an image or a PDF (or paste / drag one in)"><Icon name="insert" /></button>
-      <button className="ico" disabled={!canUndo} onClick={undo} aria-label="Undo" title="Undo (Ctrl/Cmd+Z)"><Icon name="undo" /></button>
-      <button className="ico" disabled={!canRedo} onClick={redo} aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)"><Icon name="redo" /></button>
+      <div className="nb-center">
+        <div className="nb-pill">
+          {PILL.map((id) => id === "@insert"
+            ? <button key={id} className="ico" aria-label="Insert" title="Insert…: add an image or a PDF (or paste / drag one in)" onClick={onImage}><Icon name="plus" /></button>
+            : tool(id))}
+          {plugin?.tools.map((t) => (
+            <button key={t.id} className={isLaser(t.id) ? "ico" : undefined} aria-label={t.label} aria-pressed={s.tool === t.id} title={`${t.label} (plugin: ${t.pluginName})`} onClick={() => patch({ tool: t.id })}>{isLaser(t.id) ? <Icon name="laser" /> : t.label}</button>
+          ))}
+          <i className="sep" aria-hidden />
+          <button className={`ico${rec.recording ? " rec-on" : ""}`} disabled={rec.busy} aria-pressed={rec.recording} aria-label={rec.recording ? "Stop recording" : "Record audio"} title={rec.recording ? "Stop recording" : "Record audio; your writing is time-stamped so it can be replayed with the sound"} onClick={rec.toggle}><Icon name="mic" /></button>
+          {tool("listen")}
+          <i className="sep" aria-hidden />
+          <button className="ico" disabled={!canUndo} onClick={undo} aria-label="Undo" title="Undo (Ctrl/Cmd+Z)"><Icon name="undo" /></button>
+          <button className="ico" disabled={!canRedo} onClick={redo} aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)"><Icon name="redo" /></button>
+        </div>
+        <div className="nb-sub">
+          {drawing && (
+            <>
+              <div className="seg">
+                {colors.map((c) => (
+                  <button key={c} className="sw" style={{ background: c }} aria-label={`Color ${c}`} aria-pressed={color === c} onClick={() => patch(hl ? { hlColor: c } : { penColor: c })} />
+                ))}
+              </div>
+              <div className="seg">
+                {widths.map((w) => (
+                  <button key={w} className="wd" aria-label={`Width ${w}`} aria-pressed={width === w} onClick={() => patch(hl ? { hlWidth: w } : { penWidth: w })}>
+                    <i style={{ width: Math.max(3, Math.min(20, w * (hl ? 0.55 : 1.8))), height: Math.max(3, Math.min(20, w * (hl ? 0.55 : 1.8))) }} />
+                  </button>
+                ))}
+              </div>
+              <button aria-pressed={s.snap} className="toggle" title="Hold still at the end of a stroke to snap it to a straight line or circle" onClick={() => patch({ snap: !s.snap })}>Snap shapes</button>
+            </>
+          )}
+          {s.tool === "eraser" && (
+            <>
+              <div className="seg">
+                <button aria-pressed={s.eraserMode === "pixel"} onClick={() => patch({ eraserMode: "pixel" })}>Part of stroke</button>
+                <button aria-pressed={s.eraserMode === "stroke"} onClick={() => patch({ eraserMode: "stroke" })}>Whole stroke</button>
+              </div>
+              <div className="seg">
+                {ER_SIZES.map((z) => (
+                  <button key={z} className="wd" aria-label={`Eraser size ${z}`} aria-pressed={s.eraserSize === z} onClick={() => patch({ eraserSize: z })}>
+                    <i style={{ width: z * 0.7, height: z * 0.7, background: "transparent", border: "2px solid currentColor" }} />
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {s.tool === "text" && (
+            <>
+              <div className="seg">
+                {pal.map((c) => (
+                  <button key={c} className="sw" style={{ background: c }} aria-label={`Text color ${c}`} aria-pressed={s.textColor === c} onClick={() => patch({ textColor: c })} />
+                ))}
+              </div>
+              <div className="seg">
+                {TEXT_SIZES.map((z) => (
+                  <button key={z} aria-label={`Text size ${z}`} aria-pressed={s.textSize === z} onClick={() => patch({ textSize: z })}>{z}</button>
+                ))}
+              </div>
+            </>
+          )}
+          {s.tool === "listen" && <span className="hint">Tap your writing to hear what was said when you wrote it</span>}
+          {s.tool === "lasso" && <button className="ico" disabled={!selCount} onClick={del} aria-label="Delete selection" title="Delete the selection (Delete, Backspace or Cmd/Ctrl+X)"><Icon name="trash" />{selCount ? <span className="ico-count">{selCount}</span> : null}</button>}
+        </div>
+      </div>
+      <div className="nb-right">
+        {tpl.pages > 0 && <button className="ico" onClick={tpl.onAdd} disabled={tpl.pages >= MAX_PAGES} aria-label="Add page" title="Add another page at the end"><Icon name="pageAdd" /></button>}
+        <button className="ico" onClick={tpl.onPick} aria-label="Template" title="Template…: choose the page for this note (lined, grid, legal pad, your own) or go back to the unlimited canvas"><Icon name="template" /></button>
+        <button className="ico" onClick={onExport} aria-label="Export" title="Export…: save this note as a PNG image or a PDF"><Icon name="export" /></button>
+        <div className="nb-menu" ref={menuEl}>
+          <button className="ico" aria-haspopup="menu" aria-expanded={menu} aria-label="More" title="More" onClick={() => setMenu((m) => !m)}><Icon name="more" /></button>
+          {menu && (
+            <div className="nb-menu-pop" role="menu">
+              <button role="menuitem" onClick={pick(focus.toggle)}>{focus.on ? "Show sidebar" : "Hide sidebar"}</button>
+              {tpl.pages > 0 && <button role="menuitem" disabled={tpl.pages >= MAX_PAGES} onClick={pick(tpl.onAdd)}>Add page</button>}
+              {tpl.canRemove && <button role="menuitem" onClick={pick(tpl.onRemove)}>Remove last page</button>}
+              {plugin?.buttons.map((b) => <button role="menuitem" key={b.plugin + b.id} title={b.title ?? `${b.label} (plugin: ${b.pluginName})`} onClick={pick(() => plugin.onButton(b.plugin, b.id))}>{b.label}</button>)}
+              {plugin?.hasCommands && <button role="menuitem" onClick={pick(plugin.onCommands)}>Commands…</button>}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

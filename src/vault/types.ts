@@ -11,7 +11,7 @@ export interface Stroke {
 }
 export interface View { x: number; y: number; zoom: number }
 /** A note on template pages: template id + number of A4 pages stacked top to bottom. No setup = the unlimited canvas. */
-export interface PageSetup { t: string; n: number }
+export interface PageSetup { t: string; n: number; h?: number }
 /** A note is one infinite page; `pages` stays an array for PDF import (Stage 7). */
 export interface Page { id: string; strokes: Stroke[] }
 /** Compact on-disk stroke (v2). `p` = base64 of zig-zag varint deltas of x*100, y*100, pressure*1000, t per point. */

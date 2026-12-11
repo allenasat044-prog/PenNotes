@@ -17,7 +17,7 @@ export const KEY_ACTIONS: { id: KeyAction; label: string }[] = [
   { id: "text", label: "Text" }, { id: "listen", label: "Listen" }, { id: "focus", label: "Full-screen writing" },
 ];
 export const DEFAULT_KEYS: Record<KeyAction, string> = { pen: "KeyP", highlighter: "KeyH", eraser: "KeyE", lasso: "KeyL", text: "KeyT", listen: "KeyA", focus: "KeyF" };
-export const DEFAULT_PREFS: Prefs = { theme: "system", fingerDraws: false, pressureCurve: "normal", palmMs: 600, holdMs: 600, defaultTemplate: "ask", keys: DEFAULT_KEYS };
+export const DEFAULT_PREFS: Prefs = { theme: "dark", fingerDraws: false, pressureCurve: "normal", palmMs: 600, holdMs: 600, defaultTemplate: "ask", keys: DEFAULT_KEYS };
 export const PALM_CHOICES = [{ v: 0, l: "Off" }, { v: 300, l: "Short" }, { v: 600, l: "Normal" }, { v: 1000, l: "Long" }];
 export const HOLD_CHOICES = [{ v: 400, l: "Quick" }, { v: 600, l: "Normal" }, { v: 900, l: "Slow" }];
 const KEY_OK = /^(Key[A-Z]|Digit[0-9])$/;
