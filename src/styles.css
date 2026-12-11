@@ -186,3 +186,9 @@ body.focus-mode .app.nb{grid-template-columns:1fr}
 body.focus-mode .nb-side,body.focus-mode .nb-list{display:none}
 body.focus-mode .nb-main .note{height:100vh}
 @media (max-width:900px){.app.nb,.app.nb.nb-two{grid-template-columns:1fr}.nb-side{display:none}.nb-list{position:static;height:auto;max-height:42vh}.nb-main .note{height:70vh}}
+/* ---- delete buttons ---- */
+.ico.danger:hover:not(:disabled){color:var(--bad)}
+.nrow.on .nrow-acts{opacity:1}
+@media (hover:none){.nrow-acts{opacity:1}.tree .tree-del{opacity:.7}}
+.tree li{position:relative}.tree .tree-del{position:absolute;right:2px;top:2px;width:auto;opacity:0;padding:4px}.tree li:hover>.tree-del,.tree .tree-del:focus-visible{opacity:1}
+.nb-list .result{position:relative}.nb-list .r-del{position:absolute;right:6px;top:6px;opacity:0}.nb-list .result:hover .r-del,.nb-list .r-del:focus-visible{opacity:1}

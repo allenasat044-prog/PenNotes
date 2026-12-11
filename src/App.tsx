@@ -18,6 +18,7 @@ import { setCustomVault } from "./templates/custom";
 import SettingsView from "./ui/SettingsView";
 import GalleryView from "./ui/GalleryView";
 import NoteThumb from "./ui/NoteThumb";
+import { thumbPath } from "./vault/thumbs";
 import Icon from "./ui/icons";
 import { getPrefs } from "./prefs";
 import { COLORS, Segs, Star, TagChips, dirOf, timeAgo } from "./ui/LibraryView";
@@ -29,7 +30,7 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace
 
 type View = { k: "folder" } | { k: "all" } | { k: "fav" } | { k: "tag"; tag: string } | { k: "plugins" } | { k: "settings" } | { k: "gallery" } | { k: "recent" };
 
-function Tree({ nodes, current, colors, onFolder, onNote }: { nodes: TreeNode[]; current: string; colors: Record<string, { color?: string }>; onFolder: (p: string) => void; onNote: (n: TreeNode) => void }) {
+function Tree({ nodes, current, colors, onFolder, onNote, onDelete }: { nodes: TreeNode[]; current: string; colors: Record<string, { color?: string }>; onFolder: (p: string) => void; onNote: (n: TreeNode) => void; onDelete?: (n: TreeNode) => void }) {
   return (
     <ul className="tree">
       {nodes.map((n) => (
@@ -37,7 +38,8 @@ function Tree({ nodes, current, colors, onFolder, onNote }: { nodes: TreeNode[];
           <button className={n.path === current ? "on" : ""} onClick={() => (n.kind === "folder" ? onFolder(n.path) : onNote(n))}>
             {n.kind === "folder" ? <i className="fdot" style={{ background: colors[n.path]?.color ?? "var(--line)" }} aria-hidden /> : <span aria-hidden>·</span>} {n.name}
           </button>
-          {n.children && n.children.length > 0 && <Tree nodes={n.children} current={current} colors={colors} onFolder={onFolder} onNote={onNote} />}
+          {onDelete && <button className="ico danger tree-del" aria-label={`Delete folder ${n.name}`} title={`Delete folder “${n.name}”`} onClick={() => onDelete(n)}><Icon name="trash" size={15} /></button>}
+          {n.children && n.children.length > 0 && <Tree nodes={n.children} current={current} colors={colors} onFolder={onFolder} onNote={onNote} onDelete={onDelete} />}
         </li>
       ))}
     </ul>
@@ -267,18 +269,27 @@ export default function App() {
     const v = await dlg.choose(`Move “${n.name}” to`, opts);
     if (v !== null) run(async () => { const to = await vault.moveTo(n.path, v); lib?.moved(n.path, to); });
   };
-  const del = async (n: { name: string; path: string }) => { if (await dlg.confirm(`Delete “${n.name}”?`, "This can't be undone.", "Delete")) run(async () => { await vault.remove(n.path); lib?.removed(n.path); }); };
+  const del = async (n: { name: string; path: string }, kind: "note" | "folder" = "note") => {
+    const inside = kind === "folder" ? [...(lib?.notes.keys() ?? [])].filter((p) => p.startsWith(n.path + "/")) : [];
+    const body = kind === "folder" ? (inside.length ? `The folder and the ${inside.length} note${inside.length > 1 ? "s" : ""} in it will be deleted. This can't be undone.` : "The folder will be deleted. This can't be undone.") : "This can't be undone.";
+    if (!(await dlg.confirm(kind === "folder" ? `Delete folder “${n.name}”?` : `Delete “${n.name}”?`, body, "Delete"))) return;
+    if (open && (open.path === n.path || open.path.startsWith(n.path + "/"))) { await flushAll(); setOpen(null); await new Promise((r) => setTimeout(r, 80)); } // close it first so it is not saved again
+    run(async () => {
+      await vault.remove(n.path); lib?.removed(n.path);
+      for (const p of kind === "folder" ? inside : [n.path]) await vault.fs.remove(thumbPath(p)).catch(() => {}); // its preview picture too
+    });
+  };
   const newFolder = async () => { const v = await dlg.ask("New folder", "New folder", "Create"); if (v) run(() => vault.createFolder(dir, v)); };
   const editTags = async (path: string, current: string[]) => { const v = await dlg.ask("Tags (comma-separated)", current.join(", "), "Save"); if (v !== null) lib?.setTags(path, v.split(",")); };
   const pickColor = async (path: string) => { const v = await dlg.choose("Folder color", COLORS, "Set color"); if (v !== null) lib?.setFolderColor(path, v || null); };
 
   const noteMenu = async (n: { name: string; path: string }, meta?: NoteMeta) => {
     const v = await dlg.choose(`“${n.name}”`, [{ value: "rename", label: "Rename" }, { value: "move", label: "Move to folder…" }, { value: "tags", label: "Tags…" }, { value: "del", label: "Delete" }], "Do it");
-    if (v === "rename") rename({ ...n, kind: "note" }); else if (v === "move") move(n); else if (v === "tags") editTags(n.path, meta?.tags ?? []); else if (v === "del") del(n);
+    if (v === "rename") rename({ ...n, kind: "note" }); else if (v === "move") move(n); else if (v === "tags") editTags(n.path, meta?.tags ?? []); else if (v === "del") del(n, "note");
   };
   const folderMenu = async (n: { name: string; path: string }) => {
     const v = await dlg.choose(`“${n.name}”`, [{ value: "rename", label: "Rename" }, { value: "move", label: "Move…" }, { value: "color", label: "Color…" }, { value: "del", label: "Delete" }], "Do it");
-    if (v === "rename") rename({ ...n, kind: "folder" }); else if (v === "move") move(n); else if (v === "color") pickColor(n.path); else if (v === "del") del(n);
+    if (v === "rename") rename({ ...n, kind: "folder" }); else if (v === "move") move(n); else if (v === "color") pickColor(n.path); else if (v === "del") del(n, "folder");
   };
   const libMenu = async () => {
     const v = await dlg.choose("Library", [{ value: "folder", label: "New folder" }, { value: "recent", label: "Sort: most recent first" }, { value: "name", label: "Sort: by name" }], "Do it");
@@ -302,7 +313,8 @@ export default function App() {
       </button>
       <span className="nrow-acts">
         {meta && <Star on={meta.favorite} onClick={() => lib!.toggleFavorite(n.path)} />}
-        <button className="ico" aria-label={`Options for ${n.name}`} title="Rename, move, tags, delete" onClick={() => noteMenu(n, meta)}><Icon name="more" size={18} /></button>
+        <button className="ico" aria-label={`Options for ${n.name}`} title="Rename, move, tags" onClick={() => noteMenu(n, meta)}><Icon name="more" size={18} /></button>
+        <button className="ico danger" aria-label={`Delete ${n.name}`} title="Delete this note" onClick={() => del(n, "note")}><Icon name="trash" size={18} /></button>
       </span>
     </li>
   );
@@ -331,7 +343,7 @@ export default function App() {
         <div className="tree-wrap">
           <div className="nb-sec"><h2 className="sec">Folders</h2><button className="ico" aria-label="New folder" title="New folder" onClick={newFolder}><Icon name="folderPlus" size={18} /></button></div>
           <button className={view.k === "folder" && dir === "" ? "on root" : "root"} onClick={() => goDir("")}>Library</button>
-          <Tree nodes={foldersOnly(tree)} current={view.k === "folder" ? dir : "\0"} colors={lib?.folders ?? {}} onFolder={goDir} onNote={(n) => openNote(n.path)} />
+          <Tree nodes={foldersOnly(tree)} current={view.k === "folder" ? dir : "\0"} colors={lib?.folders ?? {}} onFolder={goDir} onNote={(n) => openNote(n.path)} onDelete={(n) => del(n, "folder")} />
           {tags.length > 0 && (
             <>
               <h2 className="sec">Tags</h2>
@@ -377,6 +389,7 @@ export default function App() {
                   {hits.map((h, i) => (
                     <li key={h.note.path} className={`result${i === sel ? " on" : ""}`} onClick={() => openNote(h.note.path)} onMouseMove={() => i !== sel && setActive(i)}>
                       <Star on={h.note.favorite} onClick={() => lib!.toggleFavorite(h.note.path)} />
+                      <button className="ico danger r-del" aria-label={`Delete ${h.note.title}`} title="Delete this note" onClick={(e) => { e.stopPropagation(); del({ name: h.note.title, path: h.note.path }, "note"); }}><Icon name="trash" size={16} /></button>
                       <div className="r-main">
                         <div className="r-title"><Segs segs={h.title} />{dirOf(h.note.path) && <span className="r-path"> · {dirOf(h.note.path)}</span>}</div>
                         {h.snippet.length > 0 && <div className="r-snip"><Segs segs={h.snippet} /></div>}
@@ -396,7 +409,10 @@ export default function App() {
                         <span className="nthumb blank" style={lib?.folders[n.path]?.color ? { color: lib.folders[n.path].color } : undefined} aria-hidden><Icon name="folderPlus" size={22} /></span>
                         <span className="nrow-text"><span className="nrow-title">{n.name}</span><span className="nrow-date">{countNotes(n)} note{countNotes(n) === 1 ? "" : "s"}</span></span>
                       </button>
-                      <span className="nrow-acts"><button className="ico" aria-label={`Options for ${n.name}`} onClick={() => folderMenu(n)}><Icon name="more" size={18} /></button></span>
+                      <span className="nrow-acts">
+                        <button className="ico" aria-label={`Options for ${n.name}`} title="Rename, move, color" onClick={() => folderMenu(n)}><Icon name="more" size={18} /></button>
+                        <button className="ico danger" aria-label={`Delete folder ${n.name}`} title="Delete this folder and the notes in it" onClick={() => del(n, "folder")}><Icon name="trash" size={18} /></button>
+                      </span>
                     </li>
                   ) : noteRow(n, lib?.notes.get(n.path)))}
                 </ul>
