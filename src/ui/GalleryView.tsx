@@ -3,7 +3,7 @@ import { PAGE_H } from "../templates/pages";
 import { allTemplates, groupNames, subscribeTemplates } from "../templates/catalog";
 import { addCustomTemplate, removeCustomTemplate, renameCustomTemplate, thumbOf } from "../templates/custom";
 
-const sizeLabel = (h: number, custom?: boolean) => (h === PAGE_H ? "A4" : h === 1028 ? "US Letter" : custom ? "Your size" : `${h}`);
+const sizeLabel = (h: number, custom?: boolean) => (h === PAGE_H ? "A4" : h === 1028 ? "US Letter" : h < 794 ? "Landscape" : custom ? "Your size" : "Notebook");
 
 /** Gallery: every page template (built in and yours). Start a note with one, add your own from a PDF or a picture, rename or delete yours. */
 export default function GalleryView({ onUse, confirm, ask }: { onUse: (id: string) => void; confirm: (title: string, body: string, ok?: string) => Promise<boolean>; ask: (title: string, value?: string, ok?: string) => Promise<string | null> }) {

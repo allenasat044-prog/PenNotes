@@ -45,7 +45,8 @@ export function clampCamera(x: number, y: number, zoom: number, g: Geo, viewW: n
 }
 /** Camera that shows the top of the first page at (almost) the full width of the view. */
 export function fitPageCamera(viewW: number, viewH: number, pad = 24, pageH = PAGE_H): { x: number; y: number; zoom: number } {
-  const zoom = Math.min(2, Math.max(0.1, Math.min((viewW - 2 * pad) / PAGE_W, (viewH - 2 * pad) / pageH * 1.6)));
+  const portrait = pageH > PAGE_W; // tall pages: fill the width and scroll down; landscape pages (planners): show the whole page
+  const zoom = Math.min(2, Math.max(0.1, Math.min((viewW - 2 * pad) / PAGE_W, ((viewH - 2 * pad) / pageH) * (portrait ? 1.6 : 1))));
   return { zoom, x: PAGE_W / 2 - viewW / (2 * zoom), y: -pad / zoom };
 }
 

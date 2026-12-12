@@ -2,6 +2,7 @@ import type { VaultAdapter } from "../vault/adapter";
 import { setCustomTemplates, type TemplateInfo } from "./catalog";
 import { setCustomArtLoader } from "./artwork";
 import { THUMBS } from "./thumbs";
+import { THUMBS_PACK } from "./thumbs-pack";
 import { ART_W, DIR, MAX_CUSTOM, MAX_FILE, META, THUMB_W, analyze, cleanName, newId, normalizeMeta, pageHeightFor, toInfo, type CustomMeta } from "./customPure";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
@@ -12,7 +13,7 @@ let pdfLib: Promise<typeof import("pdfjs-dist")> | null = null;
 const loadPdf = () => (pdfLib ??= import("pdfjs-dist").then((m) => { m.GlobalWorkerOptions.workerSrc = workerUrl; return m; }));
 
 /** Thumbnail of any template (built in or yours) as a data URL; "" if there is none. */
-export const thumbOf = (id: string) => THUMBS[id] ?? thumbs.get(id) ?? "";
+export const thumbOf = (id: string) => THUMBS[id] ?? THUMBS_PACK[id] ?? thumbs.get(id) ?? "";
 
 const b64 = (b: Uint8Array) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
 const publish = () => setCustomTemplates(metas.map(toInfo));

@@ -40,7 +40,7 @@ A finite page: you can only write on the page, here the "Haunted house" October 
 - **Ink:** pressure-sensitive pen and highlighter (perfect-freehand), eraser (part of stroke / whole stroke), hold-still-to-snap to a line or circle, palm rejection (fingers pan and pinch-zoom, pen and mouse draw), undo and redo.
 - **Precise selection:** the Select tool cuts strokes exactly along your loop. Only the part of a stroke inside the loop is selected; the rest stays where it is. Text boxes and pictures are selected when at least half of them is inside the loop. Move, scale, delete, cut, copy and paste work on that selection, and cutting + moving is one undo step.
 - **Text boxes you can resize:** double-click a text box (or create one) and drag the blue handle on its right edge to set the width; the text wraps to the new width.
-- **Page templates:** 12 built-in pages (Flexcil A4 lined, grid and legal pad in white / yellow / dark, two October themes, plus a blue college-ruled US Letter page). A template note is a finite page area: you can only write on the pages. Multiple pages per note, with a page navigator.
+- **Page templates:** 45 built-in pages: lined, grid and legal pad in white / yellow / dark, college-ruled and notebook papers, a brain-dump journal, a composition book, anatomy diagrams, autumn themes (Chuseok, Mid-Autumn, October, September) and landscape monthly / weekly / daily planners. Sizes: A4, US Letter, notebook and landscape. A template note is a finite page area: you can only write on the pages. Multiple pages per note, with a page navigator.
 - **Your own templates:** add a PDF (its first page) or a picture as a template. The page takes the proportions of the file (A4, Letter, landscape...), is stored in your notes folder and shows up under "My templates".
 - **Notability-style layout:** sidebar (search, Notes, Gallery, folders), a note list with preview pictures and Recents / Favorites tabs, and the note with a floating tool pill. The Gallery shows every template.
 - **Infinite canvas:** "Blank" notes have no page edge (zoom 2 % to 800 %), fast with 10,000+ strokes.
@@ -217,6 +217,7 @@ The letter keys above are the defaults; change them in **Settings… > Keyboard 
 - Dark paper (dark and October templates) switches the pen and text colours to a light palette (same colour slots).
 - Saved as `pages[0].setup = { t: "<template id>", n: <pages> }` in the note file; no `setup` = unlimited canvas, so older notes are unaffected.
 - The page pictures are generated from the Flexcil PDFs: `python3 scripts/make-templates.py <folder with the PDFs>` (needs poppler and Pillow; not needed to run the app). They are stored as data-URL modules in `src/templates/art/` because the app loads from `file://`.
+- The extra built-in pages come from a folder of PDFs: `python3 scripts/make-pack.py <folder>` rebuilds `src/templates/art/`, `thumbs-pack.ts` and `pack.ts` (smooth pages become small palette PNGs, textured ones JPEGs).
 - Add your own template: add a picture module in `src/templates/art/`, a loader in `src/templates/artwork.ts`, a thumbnail in `src/templates/thumbs.ts` and an entry in `src/templates/catalog.ts`.
 
 ## Plugins
@@ -350,6 +351,6 @@ These are honest estimates, not measurements.
 Check the first automatic release on all three systems, then plugin CPU limits, copy/paste of a selection and PDF page editing, then signing and notarisation.
 
 ## Credits
-- The page templates are Flexcil's free A4 note templates (lined, grid, legal pad and the October theme); their artwork, including the small Flexcil footer, belongs to Flexcil.
+- The built-in page templates are free template packs by Flexcil (lined, grid, legal pad, October / September / Chuseok / Mid-Autumn themes, planners) and other free template creators (notebook papers, composition book, brain-dump journal, anatomy diagrams, cherry blossom, graph papers). The artwork, including the small Flexcil footers, belongs to its authors. If you publish the app, check that each pack's terms allow redistribution, and remove or replace any you are not sure about (delete its entry from `src/templates/pack.ts` and its module in `src/templates/art/`).
 - Ink smoothing: [perfect-freehand](https://github.com/steveruizok/perfect-freehand). PDF reading: PDF.js. PDF writing: pdf-lib. Zip: fflate.
 - The toolbar icons and the app icon were drawn for this project.

@@ -132,7 +132,7 @@ async function cloneOf(out: PDFDocument, src: PDFDocument, pageNo: number) {
 
 /** A note on template pages: one A4 sheet per page, the template picture as background, ink/images/text on top (ink stays vector). */
 export async function exportTemplatePdf(d: ExportDeps, pageCount: number, art: Uint8Array, pageH = PAGE_H): Promise<Uint8Array> {
-  const out = await PDFDocument.create(), L = makeLayer(out, d), bg = await out.embedPng(art);
+  const out = await PDFDocument.create(), L = makeLayer(out, d), bg = art[0] === 0xff && art[1] === 0xd8 ? await out.embedJpg(art) : await out.embedPng(art); // the template picture is a PNG or a JPEG
   const s = 595.276 / PAGE_W, pw = PAGE_W * s, ph = pageH * s;
   for (let i = 0; i < pageCount; i++) {
     const r = pageRect(i, pageH), page = out.addPage([pw, ph]);

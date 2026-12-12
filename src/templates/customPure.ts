@@ -37,7 +37,7 @@ export function pageHeightFor(w: number, h: number): number | null {
   const ratio = h / w;
   if (ratio < MIN_PAGE_H / PAGE_W || ratio > MAX_PAGE_H / PAGE_W) return null;
   const ph = Math.round(PAGE_W * ratio);
-  return Math.abs(ph - PAGE_H) <= 8 ? PAGE_H : ph; // close to A4 = A4
+  return Math.abs(ph - PAGE_H) <= 8 ? PAGE_H : Math.abs(ph - 1028) <= 16 ? 1028 : ph; // close to A4 = A4, close to US Letter = Letter (so templates of one paper size can be exchanged)
 }
 
 /** Paper colour (the most common colour) and whether the paper is dark, from RGBA pixels. */

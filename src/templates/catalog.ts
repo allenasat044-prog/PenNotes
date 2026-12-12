@@ -13,7 +13,9 @@ export interface TemplateInfo {
   custom?: boolean;
 }
 
-export const TEMPLATES: TemplateInfo[] = [
+import { PACK } from "./pack";
+
+const BASE: TemplateInfo[] = [
   { id: "lined-white", name: "Lined, white", group: "Lined", dark: false, paper: "#ffffff", h: 1123 },
   { id: "college-blue", name: "College ruled, blue (Letter)", group: "Lined", dark: false, paper: "#ffffff", h: 1028 },
   { id: "lined-yellow", name: "Lined, yellow", group: "Lined", dark: false, paper: "#fef4c3", h: 1123 },
@@ -27,6 +29,8 @@ export const TEMPLATES: TemplateInfo[] = [
   { id: "halloween-house", name: "Haunted house", group: "October theme", dark: true, paper: "#6f5182", h: 1123 },
   { id: "halloween-ghosts", name: "Friendly ghosts", group: "October theme", dark: true, paper: "#6f5182", h: 1123 },
 ];
+/** Built in: the first twelve above plus the extra pack (see scripts/make-pack.py). */
+export const TEMPLATES: TemplateInfo[] = [...BASE, ...PACK];
 export const DEFAULT_TEMPLATE = "lined-white";
 export const CUSTOM_GROUP = "My templates";
 

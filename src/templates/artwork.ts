@@ -1,5 +1,7 @@
 /** Page pictures, loaded on first use (each one becomes its own chunk). They are data URLs on purpose: a picture loaded from file:// would taint the export canvas, and the PDF export needs the PNG bytes. */
+import { PACK_LOADERS } from "./pack";
 const LOADERS: Record<string, () => Promise<{ default: string }>> = {
+  ...PACK_LOADERS,
   "lined-white": () => import("./art/lined-white"),
   "college-blue": () => import("./art/college-blue"),
   "lined-yellow": () => import("./art/lined-yellow"),
@@ -50,7 +52,7 @@ export function artBitmap(id: string): Promise<ImageBitmap> {
   while (bitmaps.size > 3) bitmaps.delete(bitmaps.keys().next().value as string);
   return p;
 }
-/** The PNG file bytes of a page picture (for the PDF export). */
+/** The file bytes of a page picture, PNG or JPEG (for the PDF export). */
 export async function artBytes(id: string): Promise<Uint8Array> {
   if (isCustom(id)) { const b = await customLoader!(id); if (b) return b; }
   const url = await artUrl(id), b64 = url.slice(url.indexOf(",") + 1), bin = atob(b64), out = new Uint8Array(bin.length);

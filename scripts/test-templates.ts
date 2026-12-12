@@ -10,6 +10,8 @@ import { Vault } from "../src/vault/vault";
 import { DEFAULT_TEMPLATE, TEMPLATES, allTemplates, customTemplates, groupNames, setCustomTemplates, templateOf } from "../src/templates/catalog";
 import { ID_RE, MAX_CUSTOM, analyze, cleanName, newId, normalizeMeta, pageHeightFor, toInfo } from "../src/templates/customPure";
 import { THUMBS } from "../src/templates/thumbs";
+import { THUMBS_PACK } from "../src/templates/thumbs-pack";
+import { PACK } from "../src/templates/pack";
 import { MAX_PAGES, PAGE_GAP, PAGE_H, PAGE_W, clampCamera, clampPoints, clampTo, fitPageCamera, inside, nearestPage, normalizeSetup, pageAt, pageRect, pagesBounds, placeInPages, shiftInto } from "../src/templates/pages";
 import { exportTemplatePdf } from "../src/export/pdfExport";
 import { thumbKey, thumbPath } from "../src/vault/thumbs";
@@ -18,17 +20,23 @@ let fails = 0; const ok = (c: boolean, m: string) => { console.log((c ? "PASS " 
 
 // ---- catalog: every template has a page picture and a thumbnail; the pictures really are A4 ----
 {
-  ok(TEMPLATES.length === 12 && new Set(TEMPLATES.map((t) => t.id)).size === 12, "12 templates with unique ids");
-  ok(groupNames().join("|") === "Lined|Grid|Legal pad|October theme", "groups in picker order");
+  ok(PACK.length === 33 && TEMPLATES.length === 12 + 33 && new Set(TEMPLATES.map((t) => t.id)).size === 45, "45 built-in templates (12 + the pack of 33) with unique ids");
+  ok(groupNames().join("|") === "Lined|Grid|Legal pad|October theme|Journal and study|Autumn themes|Planners (landscape)", "groups in picker order");
   ok(TEMPLATES.every((t) => existsSync(`src/templates/art/${t.id}.ts`)), "every template has a page picture module");
-  ok(TEMPLATES.every((t) => THUMBS[t.id]?.startsWith("data:image/png;base64,")), "every template has a thumbnail");
+  ok(TEMPLATES.every((t) => (THUMBS[t.id] ?? THUMBS_PACK[t.id])?.startsWith("data:image/png;base64,")), "every template has a thumbnail");
   ok(TEMPLATES.every((t) => /^#[0-9a-f]{6}$/.test(t.paper)), "paper colours are #rrggbb");
-  ok(TEMPLATES.filter((t) => t.dark).map((t) => t.id).sort().join() === "grid-dark,halloween-ghosts,halloween-house,legal-dark,lined-dark", "dark templates are the dark and October ones");
-  ok(TEMPLATES.every((t) => t.h === PAGE_H || t.id === "college-blue") && templateOf("college-blue").h === 1028, "all pages are A4 except the Letter college-ruled one (1028)");
+  ok(["grid-dark", "halloween-ghosts", "halloween-house", "legal-dark", "lined-dark", "starry-graph", "anatomy-heart", "oct-planner-1-monthly"].every((id) => templateOf(id).dark) && ["lined-white", "grid-yellow", "college-blue", "notebook-paper", "brain-dump", "sep-planner-1-daily"].every((id) => !templateOf(id).dark), "dark paper is detected (dark, October and planner pages, starry, anatomy); light paper is not");
+  ok(TEMPLATES.every((t) => [1123, 1028, 993, 596].includes(t.h)) && templateOf("college-blue").h === 1028 && templateOf("college-letter").h === 1028 && templateOf("oct-planner-1-weekly").h === 596 && templateOf("chuseok-1").h === 1123 && templateOf("composition-page").h === 993, "page sizes: A4 1123, Letter 1028 (also the slightly different ones), composition book 993, landscape planners 596");
   ok(templateOf("no-such-template").id === TEMPLATES[0].id && templateOf(DEFAULT_TEMPLATE).id === DEFAULT_TEMPLATE, "unknown template ids fall back instead of failing");
-  const png = (id: string) => { const m = /base64,(.*)"/.exec(require_text(`src/templates/art/${id}.ts`))!; const b = Buffer.from(m[1], "base64"); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20), sig: b.subarray(1, 4).toString() }; };
-  const sizes = TEMPLATES.map((t) => png(t.id));
-  ok(sizes.every((s, i) => s.sig === "PNG" && s.w === 2382 && Math.abs(s.h / s.w - TEMPLATES[i].h / PAGE_W) < 0.003), "page pictures are PNGs, 3x the page width, with the proportions of their page size");
+  const dims = (id: string) => {
+    const m = /data:image\/(png|jpeg);base64,(.*)"/.exec(require_text(`src/templates/art/${id}.ts`))!, b = Buffer.from(m[2], "base64");
+    if (m[1] === "png") return { kind: "png", w: b.readUInt32BE(16), h: b.readUInt32BE(20), ok: b.subarray(1, 4).toString() === "PNG" };
+    let p = 2; while (p < b.length) { if (b[p] !== 0xff) break; const mk = b[p + 1], len = b.readUInt16BE(p + 2); if (mk === 0xc0 || mk === 0xc2) return { kind: "jpeg", h: b.readUInt16BE(p + 5), w: b.readUInt16BE(p + 7), ok: b[0] === 0xff && b[1] === 0xd8 }; p += 2 + len; }
+    return { kind: "jpeg", w: 0, h: 0, ok: false };
+  };
+  const sizes = TEMPLATES.map((t) => dims(t.id));
+  ok(sizes.every((s, i) => s.ok && s.w === 2382 && Math.abs(s.h / s.w - TEMPLATES[i].h / PAGE_W) < 0.003), "page pictures are PNG or JPEG, 3x the page width, with the proportions of their page size");
+  ok(sizes.filter((s) => s.kind === "jpeg").length >= 3 && sizes.filter((s) => s.kind === "png").length >= 30, "smooth pages are small PNGs, textured ones JPEGs");
 }
 function require_text(p: string) { return (globalThis as unknown as { __fs: typeof import("node:fs") }).__fs.readFileSync(p, "utf8"); }
 
@@ -80,6 +88,7 @@ function require_text(p: string) { return (globalThis as unknown as { __fs: type
 // ---- templates you add ----
 {
   ok(pageHeightFor(612, 792) === 1028 && pageHeightFor(210, 297) === 1123 && pageHeightFor(1000, 1414) === 1123, "page height from a picture: Letter 1028, A4 1123");
+  ok(pageHeightFor(612, 803.25) === 1028 && pageHeightFor(612, 765.5) === 993, "page height: a page that is almost Letter counts as Letter, other shapes keep their own");
   ok(pageHeightFor(1000, 700) === 556 && pageHeightFor(1000, 100) === null && pageHeightFor(100, 1000) === null && pageHeightFor(0, 5) === null, "landscape works, extreme shapes are refused");
   const px = (r: number, g: number, b: number, n: number) => new Uint8ClampedArray(Array.from({ length: n }, () => [r, g, b, 255]).flat());
   ok(analyze(px(254, 244, 195, 400), 20, 20).paper === "#fef4c3" && analyze(px(254, 244, 195, 400), 20, 20).dark === false, "analyze: yellow paper is light");
@@ -192,6 +201,9 @@ class Mem implements VaultAdapter {
   const text = Buffer.from(bytes).toString("latin1");
   ok(/\/Subtype\s*\/Image/.test(text), "the template picture is embedded");
   ok(p1.node.Contents() !== undefined && p2.node.Contents() !== undefined, "both pages have content");
+  const JPG1 = Uint8Array.from(atob("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="), (c) => c.charCodeAt(0));
+  const viaJpg = await PDFDocument.load(await exportTemplatePdf(deps, 1, JPG1, 596));
+  ok(viaJpg.getPageCount() === 1 && Math.abs(viaJpg.getPage(0).getHeight() - 596 * (595.276 / 794)) < 0.01 && Math.abs(viaJpg.getPage(0).getWidth() - 595.276) < 0.01, "PDF export accepts a JPEG page picture and uses the template's page height (landscape planner)");
   const one = await PDFDocument.load(await exportTemplatePdf({ ...deps, strokes: [] }, 1, PNG1));
   ok(one.getPageCount() === 1, "a blank one-page note exports one page");
 }
