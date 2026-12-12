@@ -54,7 +54,10 @@ async function checkViaPage({ current, platform, arch, fetchImpl, page, resolveI
   let pathname = "";
   try { pathname = new URL(res.url).pathname; } catch { /* unknown address: treated as "no release" below */ }
   const m = /\/releases\/tag\/(v?\d+\.\d+\.\d+[A-Za-z0-9._-]*)$/.exec(pathname);
-  if (!m) { if (res.status === 404 || res.ok) return { current, latest: null, newer: false, none: true }; throw new Error(`GitHub answered ${res.status}. Try again later.`); }
+  if (!m) { // the address is not a release page: nothing published yet (GitHub then shows the plain releases list or a 404)
+    if (res.status === 404 || (res.status >= 200 && res.status < 400)) return { current, latest: null, newer: false, none: true };
+    throw new Error(`GitHub answered ${res.status}. Try again later.`);
+  }
   const tag = m[1], latest = tag.replace(/^v/, ""), name = assetNameFor(latest, platform, arch);
   return {
     current, latest, tag, newer: compareVersions(latest, current) > 0, name: `PenNotes ${latest}`, notes: "", page: `https://github.com/${REPO}/releases/tag/${tag}`, published: "",
