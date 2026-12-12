@@ -21,6 +21,7 @@ import NoteThumb from "./ui/NoteThumb";
 import { thumbPath } from "./vault/thumbs";
 import Icon from "./ui/icons";
 import { getPrefs } from "./prefs";
+import { UPDATE_KEY, isNewer, shouldAutoCheck, type UpdateInfo } from "./update";
 import { COLORS, Segs, Star, TagChips, dirOf, timeAgo } from "./ui/LibraryView";
 import { flushAll, runEditor } from "./flushRegistry";
 
@@ -77,6 +78,8 @@ export default function App() {
   const [lib, setLib] = useState<LibraryIndex | null>(null);
   const [, setVer] = useState(0);
   const [view, setView] = useState<View>({ k: "all" });
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null); // a newer release exists (desktop app)
+  const [checkTick, setCheckTick] = useState(0);
   const [thumbV, setThumbV] = useState<Record<string, number>>({}); // bumped when a note's preview picture was renewed
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"recent" | "name">("recent");
@@ -197,6 +200,20 @@ export default function App() {
   }, []);
   useEffect(() => window.pen?.backup.onProgress((p) => opRef.current && setNotice(`${p.phase === "backup" ? "Backing up" : "Restoring"}… ${p.done}${p.total ? ` of ${p.total}` : ""} files (${mb(p.bytes)})`)), []);
   // main process asks us to save before the window closes
+  useEffect(() => window.pen?.onMenu((cmd) => { if (cmd === "check-updates") { setView({ k: "settings" }); setCheckTick((n) => n + 1); } }), []);
+  useEffect(() => { // once a day, when PenNotes starts: is there a newer release?
+    if (!window.pen) return;
+    let cached: { t: number; info?: UpdateInfo } | null = null;
+    try { cached = JSON.parse(localStorage.getItem(UPDATE_KEY) || "null"); } catch { /* ignore */ }
+    window.pen.update.version().then((cur) => {
+      if (cached?.info && isNewer(cached.info.latest, cur)) setUpdateInfo({ ...cached.info, current: cur, newer: true }); // still newer than what runs now
+      if (!shouldAutoCheck(Date.now(), cached?.t ?? null, getPrefs().autoUpdateCheck)) return;
+      window.pen!.update.check().then((i) => {
+        try { localStorage.setItem(UPDATE_KEY, JSON.stringify({ t: Date.now(), info: i })); } catch { /* ignore */ }
+        setUpdateInfo(i.newer ? i : null);
+      }).catch(() => { /* offline: try again next start */ });
+    }).catch(() => {});
+  }, []);
   useEffect(() => window.pen?.onMenu(async (cmd) => { if (cmd === "flush") { await flushAll(); await libRef.current?.flush(); await pluginsRef.current?.flush(); window.pen!.flushed(); } }), []);
   useEffect(() => window.pen?.onMenu((cmd) => {
     if (cmd === "undo" || cmd === "redo" || cmd === "cut" || cmd === "copy" || cmd === "select-all") {
@@ -354,6 +371,7 @@ export default function App() {
           )}
         </div>
         <div className="foot">
+          {updateInfo?.newer && <button className="update-banner" onClick={() => goView({ k: "settings" })} title="A newer version of PenNotes is available">⬆ Update available · v{updateInfo.latest}</button>}
           {window.pen && <button onClick={() => window.pen!.vault.reveal()}>Show folder in Files</button>}
           {window.pen && <button onClick={backup}>Back up vault to zip…</button>}
           {window.pen && <button onClick={restore}>Restore from backup…</button>}
@@ -431,7 +449,7 @@ export default function App() {
         {open ? (
           <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} onThumb={(p) => setThumbV((m) => ({ ...m, [p]: (m[p] ?? 0) + 1 }))} choose={dlg.choose} confirm={dlg.confirm} pickTemplate={dlg.pickTemplate} plugins={plugins!} />
         ) : view.k === "settings" ? (
-          <SettingsView confirm={dlg.confirm} />
+          <SettingsView confirm={dlg.confirm} checkNow={checkTick} onUpdateInfo={setUpdateInfo} />
         ) : view.k === "gallery" ? (
           <GalleryView onUse={noteWith} confirm={dlg.confirm} ask={dlg.ask} />
         ) : view.k === "plugins" && plugins ? (

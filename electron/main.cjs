@@ -1,8 +1,9 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session, systemPreferences, clipboard } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session, systemPreferences, clipboard, net } = require("electron");
 const path = require("path");
 const fs = require("fs/promises");
 const fsSync = require("fs");
 const { createBackup, restoreBackup } = require("./backup.cjs");
+const updater = require("./update.cjs");
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -72,6 +73,34 @@ ipcMain.handle("fs:appendBytes", async (_e, r, p, data) => {
 // Microphone: only our own window may use it; macOS asks the user the first time.
 // the canvas puts a short marker on the system clipboard when you copy a selection, so paste knows it is ours
 ipcMain.handle("clip:write", (_e, text) => { if (typeof text === "string" && text.length < 200) clipboard.writeText(text); });
+// ---------- updates: look at the latest GitHub release, download the installer for this system, check its checksum ----------
+ipcMain.handle("update:version", () => app.getVersion());
+/** Electron's fetch hides where a redirect leads, so ask with net.request and read the redirect address itself. */
+const resolveRedirect = (url) => new Promise((resolve, reject) => {
+  const req = net.request({ url, method: "HEAD", redirect: "manual" });
+  req.on("redirect", (status, _method, redirectUrl) => { req.abort(); resolve({ url: redirectUrl, status }); });
+  req.on("response", (res) => { res.on("data", () => {}); res.on("end", () => resolve({ url, status: res.statusCode })); });
+  req.on("error", reject);
+  req.end();
+});
+ipcMain.handle("update:check", () => updater.checkLatest({ current: app.getVersion(), platform: process.platform, arch: process.arch, fetchImpl: net.fetch.bind(net), resolveImpl: resolveRedirect }));
+ipcMain.handle("update:download", (e, asset, sumsUrl) => {
+  let sent = 0;
+  return updater.download({
+    asset, sumsUrl: typeof sumsUrl === "string" && sumsUrl.startsWith(updater.DOWNLOAD_PREFIX) ? sumsUrl : null,
+    dir: app.getPath("downloads"), fetchImpl: net.fetch.bind(net),
+    onProgress: (p) => { const now = Date.now(); if (now - sent > 120 || p.received === p.total) { sent = now; if (!e.sender.isDestroyed()) e.sender.send("update:progress", p); } },
+  });
+});
+ipcMain.handle("update:open", async (_e, file) => {
+  const dir = app.getPath("downloads");
+  if (typeof file !== "string" || !updater.openable(file, dir)) throw new Error("That is not a file PenNotes downloaded.");
+  if (file.endsWith(".AppImage")) { fsSync.chmodSync(file, 0o755); shell.showItemInFolder(file); return "folder"; }
+  const err = await shell.openPath(file);
+  if (err) throw new Error(err);
+  return "opened";
+});
+ipcMain.handle("update:page", (_e, url) => { if (typeof url === "string" && url.startsWith(`https://github.com/${updater.REPO}/`)) return shell.openExternal(url); });
 ipcMain.handle("mic:ensure", async () => {
   if (process.platform !== "darwin") return true;
   const st = systemPreferences.getMediaAccessStatus("microphone");
@@ -202,6 +231,10 @@ function buildMenu() {
     ] },
     { label: "View", submenu: [{ role: "togglefullscreen" }, ...(app.isPackaged ? [] : [{ role: "reload" }, { role: "toggleDevTools" }])] },
     { role: "windowMenu" },
+    { label: "Help", submenu: [
+      { label: "Check for Updates…", click: send("check-updates") },
+      { label: "PenNotes on GitHub", click: () => shell.openExternal(`https://github.com/${updater.REPO}`) },
+    ] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }

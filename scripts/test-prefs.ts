@@ -1,4 +1,5 @@
 // Run: npx tsx scripts/test-prefs.ts   (settings validation, pressure curves, shortcut rebinding, storage)
+import { fmtBytes, finishSteps, isNewer, shouldAutoCheck } from "../src/update";
 import { DEFAULT_KEYS, DEFAULT_PREFS, KEY_ACTIONS, _clearCache, applyPressure, getPrefs, keyLabel, normalizePrefs, rebind, resetPrefs, setPrefs } from "../src/prefs";
 let fails = 0; const ok = (c: boolean, m: string) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
 const mem = new Map<string, string>();
@@ -47,5 +48,14 @@ ok(JSON.stringify(normalizePrefs("junk")) === JSON.stringify(DEFAULT_PREFS) && J
   mem.set("pen.prefs", "{broken"); _clearCache(); ok(getPrefs().theme === "dark", "damaged storage -> defaults");
   setPrefs({ palmMs: 1000, keys: { ...DEFAULT_KEYS, pen: "KeyQ" } }); resetPrefs();
   ok(JSON.stringify(getPrefs()) === JSON.stringify(DEFAULT_PREFS), "reset restores every default");
+}
+{ // update checks
+  const DAY = 864e5, now = 1_800_000_000_000;
+  ok(shouldAutoCheck(now, null, true) && shouldAutoCheck(now, now - DAY - 1, true) && shouldAutoCheck(now, now + 5000, true), "update check: first run, after a day, or a clock that went back");
+  ok(!shouldAutoCheck(now, now - 3600e3, true) && !shouldAutoCheck(now, null, false) && !shouldAutoCheck(now, now - 9 * DAY, false), "update check: not within a day, never when switched off");
+  ok(isNewer("0.1.10", "0.1.9") && !isNewer("0.1.9", "0.1.10") && !isNewer("0.1.7", "0.1.7") && !isNewer(null, "0.1.0") && !isNewer("junk", "0.1.0") && isNewer("v1.0.0", "0.9.9"), "isNewer compares numbers, not text");
+  ok(fmtBytes(250_000_000) === "250 MB" && fmtBytes(1_500_000_000) === "1.5 GB" && fmtBytes(500) === "1 KB", "download sizes are readable");
+  ok(/Applications/.test(finishSteps("mac")) && /xattr/.test(finishSteps("mac")) && /installer/.test(finishSteps("win")) && /AppImage/.test(finishSteps("linux")), "finishing steps differ per system");
+  ok(DEFAULT_PREFS.autoUpdateCheck === true && normalizePrefs({ autoUpdateCheck: false }).autoUpdateCheck === false && normalizePrefs({ autoUpdateCheck: "no" }).autoUpdateCheck === true && normalizePrefs(null).autoUpdateCheck === true, "auto update check is on unless switched off");
 }
 console.log(fails ? `\n${fails} FAILED` : "\nALL PASSED"); process.exit(fails ? 1 : 0);

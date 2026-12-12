@@ -1,4 +1,5 @@
 import type { DirEntry } from "./vault/types";
+import type { UpdateInfo } from "./update";
 export interface PenApi {
   vault: { get(): Promise<{ root: string; name: string }>; choose(): Promise<{ root: string; name: string } | null>; reveal(sub?: string): Promise<string> };
   fs: {
@@ -8,6 +9,12 @@ export interface PenApi {
     remove(root: string, p: string): Promise<void>; move(root: string, a: string, b: string): Promise<void>;
   };
   ensureMic(): Promise<boolean>;
+  update: {
+    version(): Promise<string>; check(): Promise<UpdateInfo>;
+    download(asset: { name: string; url: string; size: number }, sumsUrl: string | null): Promise<{ path: string; verified: boolean; sha256: string; bytes: number }>;
+    open(file: string): Promise<"opened" | "folder">; page(url: string): Promise<void>;
+    onProgress(cb: (p: { received: number; total: number }) => void): () => void;
+  };
   clipboardWrite(text: string): Promise<void>;
   backup: {
     create(): Promise<{ path: string; files: number; skipped: number; bytes: number; size: number } | null>;

@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { DEFAULT_KEYS, HOLD_CHOICES, KEY_ACTIONS, PALM_CHOICES, getPrefs, keyLabel, rebind, resetPrefs, setPrefs, subscribePrefs, type Curve, type KeyAction, type Theme } from "../prefs";
 import { allTemplates, groupNames, subscribeTemplates } from "../templates/catalog";
+import UpdateSection from "./UpdateSection";
+import type { UpdateInfo } from "../update";
 
 const Seg = <T extends string | number>({ value, options, onChange, label }: { value: T; options: { v: T; l: string }[]; onChange: (v: T) => void; label: string }) => (
   <div className="seg" role="group" aria-label={label}>{options.map((o) => <button key={String(o.v)} aria-pressed={value === o.v} onClick={() => onChange(o.v)}>{o.l}</button>)}</div>
 );
 
 /** Settings page (sidebar > Settings…). Everything here is saved on this computer and applies immediately. */
-export default function SettingsView({ confirm }: { confirm: (title: string, body: string, ok?: string) => Promise<boolean> }) {
+export default function SettingsView({ confirm, checkNow = 0, onUpdateInfo = () => {} }: { confirm: (title: string, body: string, ok?: string) => Promise<boolean>; checkNow?: number; onUpdateInfo?: (i: UpdateInfo | null) => void }) {
   const [, tick] = useState(0);
   useEffect(() => subscribePrefs(() => tick((n) => n + 1)), []);
   useEffect(() => subscribeTemplates(() => tick((n) => n + 1)), []);
@@ -74,6 +76,8 @@ export default function SettingsView({ confirm }: { confirm: (title: string, bod
         <p className="notice">Letters and numbers only. Fixed keys: Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y redo, Delete removes the selection, Esc clears it, Space+drag pans, Ctrl/Cmd+K search.</p>
         <button onClick={() => setPrefs({ keys: { ...DEFAULT_KEYS } })}>Reset shortcuts</button>
       </section>
+
+      <UpdateSection checkNow={checkNow} onInfo={onUpdateInfo} />
 
       <section>
         <h3>Reset</h3>

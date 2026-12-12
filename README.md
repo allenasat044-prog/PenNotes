@@ -50,6 +50,7 @@ A finite page: you can only write on the page, here the "Haunted house" October 
 - **Export:** PNG (whole note or what is on screen) and PDF; template notes export one A4 sheet per page.
 - **Safety:** every edit is journaled within about 150 ms (crash recovery), snapshots are replaced atomically, one-click zip backup and restore, clean-up of unused attachments.
 - **Plugins:** sandboxed plugins (pen tools, commands, toolbar buttons, export formats). See `docs/PLUGINS.md`.
+- **Updates inside the app:** Settings > About and updates (or Help > Check for Updates…) looks for a newer release, downloads the installer for your system, checks its SHA-256 and opens it. A button in the sidebar tells you when an update exists.
 - **Full-screen writing:** one button (or the F key) hides the sidebar and title bar so the page fills the window.
 - **Settings page:** light / dark / system theme, pressure feel (soft / normal / firm), finger writes on or off, palm-rejection time, hold-to-snap time, the page used for new notes, and your own keyboard shortcuts.
 
@@ -244,6 +245,7 @@ src/vault/    note files, journal, codec, search, library index, PDF/audio/media
 src/export/   PNG and PDF export
 src/plugins/  plugin host, sandbox, manifest, examples
 src/prefs.ts   Settings-page options (theme, touch, shortcuts)
+electron/update.cjs   in-app update check and verified download
 src/ui/       dialogs, plugin page, settings page, library view, icons
 scripts/      test suites and helper scripts
 docs/         one handoff per stage, PLUGINS.md
@@ -262,6 +264,7 @@ npx tsx scripts/test-plugins.ts
 npx tsx scripts/test-templates.ts
 npx tsx scripts/test-prefs.ts
 npx tsx scripts/test-lasso.ts
+npx tsx scripts/test-update.ts
 node scripts/test-backup.cjs
 ```
 All suites except `test-backup.cjs` (needs Electron) run in plain Node.
@@ -289,6 +292,12 @@ The builds are **not code-signed yet**; see the first-start steps for each syste
 The version number comes from `package.json` (`major.minor`) plus the workflow run number, and is only written into the built app, so you never edit it for a release. To start a new line such as 0.2.x or 1.0.x, change `version` in `package.json`.
 
 One repository setting to check once: **Settings > Actions > General > Workflow permissions** must allow workflows to create releases ("Read and write permissions"). The workflow also asks for `contents: write` itself.
+
+### Updating the installed app
+In the desktop app: **Settings… > About and updates > Check for updates** (or **Help > Check for Updates…**). If a newer release exists you see its notes and a **Download and open installer** button. The installer is saved in your Downloads folder, its SHA-256 is compared with the release's `SHA256SUMS.txt`, and then it is opened. Finish like a first install (the builds are not signed yet): macOS: quit PenNotes, drag the new one onto Applications and choose Replace; Windows: close PenNotes and run the installer; Linux: start the new AppImage. Your notes are never touched.
+- PenNotes checks about once a day when it starts (switch this off in the same Settings section). It only asks GitHub for the latest release; no other data is sent.
+- The repository must be public for this to work. Builds you make yourself with `npm run dist` have version 0.1.0, so they always offer the newest release.
+- Only the first release that contains this feature needs a manual download; from then on updates can be fetched from inside the app.
 
 ### Building on your own computer
 Run one of these on the matching system (see the table under Run from source):

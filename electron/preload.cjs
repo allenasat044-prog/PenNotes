@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld("pen", {
     remove: (r, p) => inv("fs:remove", r, p), move: (r, a, b) => inv("fs:move", r, a, b),
   },
   ensureMic: () => inv("mic:ensure"),
+  update: { version: () => inv("update:version"), check: () => inv("update:check"), download: (asset, sumsUrl) => inv("update:download", asset, sumsUrl), open: (file) => inv("update:open", file), page: (url) => inv("update:page", url),
+    onProgress: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on("update:progress", h); return () => ipcRenderer.removeListener("update:progress", h); } },
   clipboardWrite: (text) => inv("clip:write", text),
   backup: { create: () => inv("backup:create"), restore: () => inv("backup:restore"),
     onProgress: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on("backup:progress", h); return () => ipcRenderer.removeListener("backup:progress", h); } },

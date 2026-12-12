@@ -10,6 +10,7 @@ export interface Prefs {
   palmMs: number;                  // fingers are ignored this long after the pen was near (0 = off)
   holdMs: number;                  // hold still this long at the end of a stroke to snap it
   defaultTemplate: string;         // "ask" = pick for each new note, "" = blank canvas, otherwise a template id
+  autoUpdateCheck: boolean;        // desktop app: look for a newer version when PenNotes starts (about once a day)
   keys: Record<KeyAction, string>; // KeyboardEvent.code per action
 }
 export const KEY_ACTIONS: { id: KeyAction; label: string }[] = [
@@ -17,7 +18,7 @@ export const KEY_ACTIONS: { id: KeyAction; label: string }[] = [
   { id: "text", label: "Text" }, { id: "listen", label: "Listen" }, { id: "focus", label: "Full-screen writing" },
 ];
 export const DEFAULT_KEYS: Record<KeyAction, string> = { pen: "KeyP", highlighter: "KeyH", eraser: "KeyE", lasso: "KeyL", text: "KeyT", listen: "KeyA", focus: "KeyF" };
-export const DEFAULT_PREFS: Prefs = { theme: "dark", fingerDraws: false, pressureCurve: "normal", palmMs: 600, holdMs: 600, defaultTemplate: "ask", keys: DEFAULT_KEYS };
+export const DEFAULT_PREFS: Prefs = { theme: "dark", fingerDraws: false, pressureCurve: "normal", palmMs: 600, holdMs: 600, defaultTemplate: "ask", autoUpdateCheck: true, keys: DEFAULT_KEYS };
 export const PALM_CHOICES = [{ v: 0, l: "Off" }, { v: 300, l: "Short" }, { v: 600, l: "Normal" }, { v: 1000, l: "Long" }];
 export const HOLD_CHOICES = [{ v: 400, l: "Quick" }, { v: 600, l: "Normal" }, { v: 900, l: "Slow" }];
 const KEY_OK = /^(Key[A-Z]|Digit[0-9])$/;
@@ -43,6 +44,7 @@ export function normalizePrefs(raw: unknown, knownTemplate: (id: string) => bool
     palmMs: pick(r.palmMs, PALM_CHOICES.map((c) => c.v), d.palmMs),
     holdMs: pick(r.holdMs, HOLD_CHOICES.map((c) => c.v), d.holdMs),
     defaultTemplate: dt === "ask" || dt === "" || (typeof dt === "string" && knownTemplate(dt)) ? (dt as string) : d.defaultTemplate,
+    autoUpdateCheck: r.autoUpdateCheck !== false,
     keys,
   };
 }
