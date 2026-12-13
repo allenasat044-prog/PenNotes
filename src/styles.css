@@ -197,3 +197,13 @@ body.focus-mode .nb-main .note{height:100vh}
 .upd-card{border:1px solid var(--acc);border-radius:10px;padding:12px 14px;margin-top:12px;background:var(--paper)}
 .upd-head small{color:var(--mute)}.upd-notes{white-space:pre-wrap;font:inherit;font-size:.85rem;color:var(--mute);max-height:180px;overflow:auto;margin:8px 0;padding:0}
 .upd-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.upd-prog{display:flex;align-items:center;gap:10px;margin-top:8px}.upd-prog progress{flex:1;height:10px;accent-color:var(--acc)}
+/* ---- copy / move buttons, folder gallery, my templates ---- */
+.nrow-acts{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:2px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.nrow.on .nrow-acts{background:var(--panel)}
+.fg-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
+.fg-card{position:relative;background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--acc);border-radius:12px;display:flex;flex-direction:column}
+.fg-open{display:flex;flex-direction:column;gap:6px;text-align:left;border:0;background:none;color:inherit;padding:12px 12px 8px;border-radius:12px}
+.fg-prev{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;min-height:84px;align-items:center;color:var(--mute)}.fg-prev .nthumb{width:100%;height:84px}
+.fg-name{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fg-sub{color:var(--mute);font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fg-acts{display:flex;justify-content:flex-end;gap:2px;padding:0 8px 8px}.fg-acts button.ico{border:0;background:transparent;border-radius:8px;padding:6px;color:inherit}.fg-acts button.ico:hover{background:var(--hover)}
+.tpl-mine img,.tpl-mine .tpl-swatch{width:36px;height:46px;object-fit:contain;border:1px solid var(--line);border-radius:4px;flex:none}.tpl-mine .tpl-swatch{display:block}

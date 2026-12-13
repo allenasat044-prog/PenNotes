@@ -26,6 +26,8 @@ const P: Record<string, JSX.Element> = {
   gallery: <><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8 15.5l3-3.5 2.5 2.5 2-2 2 3" /><circle cx="9" cy="9" r="1.2" /></>,
   notes: <><path d="M6 3.5h9l3.5 3.5v13H6z" /><path d="M9 11h6M9 14.5h6M9 18h3.5" /></>,
   folderPlus: <><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" /><path d="M12 10.5v5M9.5 13h5" /></>,
+  copy: <><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" /></>,
+  move: <><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" /><path d="M9 13.5h6M12.5 11l2.5 2.5-2.5 2.5" /></>,
   expand: <><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></>,
   shrink: <><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></>,
 };

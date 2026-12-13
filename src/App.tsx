@@ -16,9 +16,9 @@ import { DEFAULT_TEMPLATE, allTemplates, templateOf } from "./templates/catalog"
 import { PAGE_H } from "./templates/pages";
 import { setCustomVault } from "./templates/custom";
 import SettingsView from "./ui/SettingsView";
-import GalleryView from "./ui/GalleryView";
+import FolderGallery from "./ui/FolderGallery";
 import NoteThumb from "./ui/NoteThumb";
-import { thumbPath } from "./vault/thumbs";
+import { copyThumb, moveThumb, thumbPath } from "./vault/thumbs";
 import Icon from "./ui/icons";
 import { getPrefs } from "./prefs";
 import { UPDATE_KEY, isNewer, shouldAutoCheck, type UpdateInfo } from "./update";
@@ -280,11 +280,47 @@ export default function App() {
   const goDir = (p: string) => { setDir(p); setOpen(null); setView({ k: "folder" }); setQuery(""); };
   const goView = (v: View) => { setView(v); setOpen(null); setQuery(""); };
 
-  const rename = async (n: { name: string; path: string; kind: "folder" | "note" }) => { const v = await dlg.ask(`Rename ${n.kind}`, n.name, "Rename"); if (v) run(async () => { const to = await vault.rename(n.path, v, n.kind); lib?.moved(n.path, to); }); };
+  /** Close the open note first if the thing being renamed / moved is that note (or holds it): it must not keep saving to the old place. */
+  const closeIfOpen = async (path: string) => { if (open && (open.path === path || open.path.startsWith(path + "/"))) { await flushAll(); setOpen(null); await new Promise((r) => setTimeout(r, 80)); } };
+  const notesUnder = (p: string, isNote: boolean) => (isNote ? [p] : [...(lib?.notes.keys() ?? [])].filter((q) => q.startsWith(p + "/")));
+  const rename = async (n: { name: string; path: string; kind: "folder" | "note" }) => {
+    const v = await dlg.ask(`Rename ${n.kind}`, n.name, "Rename");
+    if (!v) return;
+    await closeIfOpen(n.path);
+    run(async () => {
+      const under = notesUnder(n.path, n.kind === "note");
+      const to = await vault.rename(n.path, v, n.kind);
+      for (const q of under) await moveThumb(vault.fs, q, to + q.slice(n.path.length)); // previews follow their notes
+      lib?.moved(n.path, to);
+    });
+  };
   const move = async (n: { name: string; path: string }) => {
     const opts = [{ value: "", label: "Top level" }, ...folderPaths(tree).filter((p) => p !== n.path && !p.startsWith(n.path + "/")).map((p) => ({ value: p, label: p }))];
     const v = await dlg.choose(`Move “${n.name}” to`, opts);
-    if (v !== null) run(async () => { const to = await vault.moveTo(n.path, v); lib?.moved(n.path, to); });
+    if (v === null) return;
+    await closeIfOpen(n.path);
+    run(async () => {
+      const under = notesUnder(n.path, n.path.endsWith(".note.json"));
+      const to = await vault.moveTo(n.path, v);
+      for (const q of under) await moveThumb(vault.fs, q, to + q.slice(n.path.length));
+      lib?.moved(n.path, to); setNotice(`Moved “${n.name}” to ${v || "the top level"}.`);
+    });
+  };
+  /** Copy a note or a folder (with everything in it) into another folder, or next to itself (a duplicate). */
+  const copy = async (n: { name: string; path: string }, kind: "note" | "folder") => {
+    const opts = [{ value: "__here__", label: "Same folder (a duplicate)" }, { value: "", label: "Top level" }, ...folderPaths(tree).filter((p) => kind === "note" || (p !== n.path && !p.startsWith(n.path + "/"))).map((p) => ({ value: p, label: p }))];
+    const v = await dlg.choose(`Copy “${n.name}” to`, opts, "Copy");
+    if (v === null) return;
+    await flushAll(); // writing that is not saved yet belongs in the copy
+    run(async () => {
+      const r = await vault.copyTo(n.path, v === "__here__" ? dirOf(n.path) : v);
+      for (const [from, to] of r.pairs) {
+        await copyThumb(vault.fs, from, to); // before the row appears, so it shows the preview at once
+        await lib?.refreshPath(to);
+        const tags = lib?.notes.get(from)?.tags; if (tags?.length) lib?.setTags(to, tags);
+      }
+      setNotice(`Copied “${n.name}” (${r.pairs.length} note${r.pairs.length === 1 ? "" : "s"}) to ${r.path.includes("/") ? dirOf(r.path) : "the top level"}.`);
+    });
   };
   const del = async (n: { name: string; path: string }, kind: "note" | "folder" = "note") => {
     const inside = kind === "folder" ? [...(lib?.notes.keys() ?? [])].filter((p) => p.startsWith(n.path + "/")) : [];
@@ -301,23 +337,17 @@ export default function App() {
   const pickColor = async (path: string) => { const v = await dlg.choose("Folder color", COLORS, "Set color"); if (v !== null) lib?.setFolderColor(path, v || null); };
 
   const noteMenu = async (n: { name: string; path: string }, meta?: NoteMeta) => {
-    const v = await dlg.choose(`“${n.name}”`, [{ value: "rename", label: "Rename" }, { value: "move", label: "Move to folder…" }, { value: "tags", label: "Tags…" }, { value: "del", label: "Delete" }], "Do it");
-    if (v === "rename") rename({ ...n, kind: "note" }); else if (v === "move") move(n); else if (v === "tags") editTags(n.path, meta?.tags ?? []); else if (v === "del") del(n, "note");
+    const v = await dlg.choose(`“${n.name}”`, [{ value: "rename", label: "Rename" }, { value: "move", label: "Move to folder…" }, { value: "copy", label: "Copy to folder…" }, { value: "tags", label: "Tags…" }, { value: "del", label: "Delete" }], "Do it");
+    if (v === "rename") rename({ ...n, kind: "note" }); else if (v === "move") move(n); else if (v === "copy") copy(n, "note"); else if (v === "tags") editTags(n.path, meta?.tags ?? []); else if (v === "del") del(n, "note");
   };
   const folderMenu = async (n: { name: string; path: string }) => {
-    const v = await dlg.choose(`“${n.name}”`, [{ value: "rename", label: "Rename" }, { value: "move", label: "Move…" }, { value: "color", label: "Color…" }, { value: "del", label: "Delete" }], "Do it");
-    if (v === "rename") rename({ ...n, kind: "folder" }); else if (v === "move") move(n); else if (v === "color") pickColor(n.path); else if (v === "del") del(n, "folder");
+    const v = await dlg.choose(`“${n.name}”`, [{ value: "rename", label: "Rename" }, { value: "move", label: "Move…" }, { value: "copy", label: "Copy…" }, { value: "color", label: "Color…" }, { value: "del", label: "Delete" }], "Do it");
+    if (v === "rename") rename({ ...n, kind: "folder" }); else if (v === "move") move(n); else if (v === "copy") copy(n, "folder"); else if (v === "color") pickColor(n.path); else if (v === "del") del(n, "folder");
   };
   const libMenu = async () => {
     const v = await dlg.choose("Library", [{ value: "folder", label: "New folder" }, { value: "recent", label: "Sort: most recent first" }, { value: "name", label: "Sort: by name" }], "Do it");
     if (v === "folder") newFolder(); else if (v === "recent" || v === "name") setSort(v);
   };
-  /** New note from the Gallery: starts with that template. */
-  const noteWith = (id: string) => run(async () => {
-    const p = await vault.createNote(dir, "Untitled", { t: id, n: 1, ...(templateOf(id).h !== PAGE_H ? { h: templateOf(id).h } : {}) });
-    await lib?.refreshPath(p); setView({ k: "all" }); openNote(p);
-  });
-
   const noteRow = (n: { name: string; path: string }, meta?: NoteMeta) => (
     <li key={n.path} className={`nrow${open?.path === n.path ? " on" : ""}`}>
       <button className="nrow-main" onClick={() => openNote(n.path)}>
@@ -330,7 +360,9 @@ export default function App() {
       </button>
       <span className="nrow-acts">
         {meta && <Star on={meta.favorite} onClick={() => lib!.toggleFavorite(n.path)} />}
-        <button className="ico" aria-label={`Options for ${n.name}`} title="Rename, move, tags" onClick={() => noteMenu(n, meta)}><Icon name="more" size={18} /></button>
+        <button className="ico" aria-label={`Copy ${n.name}`} title="Copy to a folder, or duplicate" onClick={() => copy(n, "note")}><Icon name="copy" size={18} /></button>
+        <button className="ico" aria-label={`Move ${n.name}`} title="Move to a folder" onClick={() => move(n)}><Icon name="move" size={18} /></button>
+        <button className="ico" aria-label={`Options for ${n.name}`} title="Rename, tags, more" onClick={() => noteMenu(n, meta)}><Icon name="more" size={18} /></button>
         <button className="ico danger" aria-label={`Delete ${n.name}`} title="Delete this note" onClick={() => del(n, "note")}><Icon name="trash" size={18} /></button>
       </span>
     </li>
@@ -428,7 +460,9 @@ export default function App() {
                         <span className="nrow-text"><span className="nrow-title">{n.name}</span><span className="nrow-date">{countNotes(n)} note{countNotes(n) === 1 ? "" : "s"}</span></span>
                       </button>
                       <span className="nrow-acts">
-                        <button className="ico" aria-label={`Options for ${n.name}`} title="Rename, move, color" onClick={() => folderMenu(n)}><Icon name="more" size={18} /></button>
+                        <button className="ico" aria-label={`Copy folder ${n.name}`} title="Copy this folder and its notes" onClick={() => copy(n, "folder")}><Icon name="copy" size={18} /></button>
+                        <button className="ico" aria-label={`Move folder ${n.name}`} title="Move this folder" onClick={() => move(n)}><Icon name="move" size={18} /></button>
+                        <button className="ico" aria-label={`Options for ${n.name}`} title="Rename, color" onClick={() => folderMenu(n)}><Icon name="more" size={18} /></button>
                         <button className="ico danger" aria-label={`Delete folder ${n.name}`} title="Delete this folder and the notes in it" onClick={() => del(n, "folder")}><Icon name="trash" size={18} /></button>
                       </span>
                     </li>
@@ -449,9 +483,9 @@ export default function App() {
         {open ? (
           <NoteView key={open.path} vault={vault} path={open.path} title={open.name} onClose={() => setOpen(null)} onSaved={(p) => { lib?.refreshPath(p); }} onThumb={(p) => setThumbV((m) => ({ ...m, [p]: (m[p] ?? 0) + 1 }))} choose={dlg.choose} confirm={dlg.confirm} pickTemplate={dlg.pickTemplate} plugins={plugins!} />
         ) : view.k === "settings" ? (
-          <SettingsView confirm={dlg.confirm} checkNow={checkTick} onUpdateInfo={setUpdateInfo} />
+          <SettingsView confirm={dlg.confirm} ask={dlg.ask} checkNow={checkTick} onUpdateInfo={setUpdateInfo} />
         ) : view.k === "gallery" ? (
-          <GalleryView onUse={noteWith} confirm={dlg.confirm} ask={dlg.ask} />
+          <FolderGallery fs={vault.fs} tree={tree} notes={lib?.notes ?? new Map()} colors={lib?.folders ?? {}} thumbV={thumbV} onOpen={goDir} onNew={async () => { const v = await dlg.ask("New folder", "New folder", "Create"); if (v) run(() => vault.createFolder("", v)); }} onCopy={(n) => copy(n, "folder")} onMove={move} onRename={folderMenu} onDelete={(n) => del(n, "folder")} />
         ) : view.k === "plugins" && plugins ? (
           <>
             {notice && <p className="notice" role="status">{notice}</p>}

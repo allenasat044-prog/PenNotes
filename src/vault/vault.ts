@@ -67,6 +67,33 @@ export class Vault {
     await this.relocate(path, to);
     return to;
   }
+  /** Copy a note or a folder (with everything in it) into `destDir`; copied notes get new ids. Copying next to the original adds "copy" to the name. */
+  async copyTo(path: string, destDir: string): Promise<{ path: string; pairs: [string, string][] }> {
+    const isNote = path.endsWith(NOTE_EXT);
+    if (!isNote && (destDir === path || destDir.startsWith(path + "/"))) throw new Error("Can't copy a folder into itself.");
+    await NoteSession.settleAll(); // pending saves must be on disk before they are copied
+    const leaf = path.slice(path.lastIndexOf("/") + 1), base = isNote ? leaf.slice(0, -NOTE_EXT.length) : leaf;
+    const to = await this.unique(destDir, parentOf(path) === destDir ? `${base} copy` : base, isNote ? NOTE_EXT : "");
+    const pairs: [string, string][] = [];
+    await this.copyInto(path, to, pairs);
+    return { path: to, pairs };
+  }
+  private async copyInto(from: string, to: string, pairs: [string, string][]) {
+    if (from.endsWith(NOTE_EXT)) {
+      const raw = await this.fs.read(from);
+      let out = raw;
+      try { const j = JSON.parse(raw); if (j && typeof j === "object" && typeof j.id === "string") { j.id = uid(); out = JSON.stringify(j); } } catch { /* copy as it is */ } // a new id: the library tells notes apart by id
+      await this.fs.write(to, out);
+      if (await this.fs.exists(journalPath(from))) await this.fs.write(journalPath(to), await this.fs.read(journalPath(from))); // writing that is not folded in yet
+      pairs.push([from, to]);
+      return;
+    }
+    await this.fs.mkdir(to);
+    for (const e of await this.fs.list(from)) {
+      if (e.name.startsWith(".")) continue;
+      if (e.kind === "directory" || e.name.endsWith(NOTE_EXT)) await this.copyInto(join(from, e.name), join(to, e.name), pairs);
+    }
+  }
   async remove(path: string) {
     await NoteSession.settleAll();
     await this.fs.remove(path);
