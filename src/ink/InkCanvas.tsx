@@ -22,6 +22,11 @@ import { eraseSplit, strokeHit, transformStroke } from "./edit";
 import { hitItem, itemBounds, paintItem, transformItem, type ItemLayer } from "./items";
 import { composeOps, itemMostlyInside, splitByLasso } from "./lassoSplit";
 import Icon from "../ui/icons";
+import LibraryDialog, { type LibraryTab } from "../ui/LibraryDialog";
+import { brushInfo, ensureTips, subscribeBrushes, tipCanvas } from "../brushes/registry";
+import { stampRect } from "../brushes/tipPure";
+import { ensureFonts, familyFor, subscribeFonts } from "../fonts/registry";
+import type { ShapeItem, StampItem } from "../vault/types";
 import { THUMB_W } from "../vault/thumbs";
 import { recognize } from "./shapes";
 import Toolbar, { fitPalette, loadSettings, saveSettings, type Settings, type ToolName } from "./Toolbar";
@@ -34,7 +39,7 @@ const CLIP = "pennotes-clip:";
 const MAX_HIST = 300, ACCENT = "#2554d6";
 const r2 = (n: number) => Math.round(n * 100) / 100;
 type Pt = { x: number; y: number };
-interface Edit { id: string; x: number; y: number; w: number; size: number; color: string; text: string; orig: TextItem | null }
+interface Edit { id: string; x: number; y: number; w: number; size: number; color: string; text: string; font?: string; orig: TextItem | null }
 type Drag = { id: number; kind: "move" | "scale"; start: Pt; ax: number; ay: number; hx: number; hy: number; dx: number; dy: number; k: number };
 
 /** Input model: pen & mouse use the active tool. Fingers pan (1) / pinch-zoom (2), ignored while a pen is near.
@@ -105,6 +110,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const S = useRef(settings); S.current = settings;
   // pointer state
+  const place = useRef<{ id: number; kind: "stamp" | "shape"; start: Pt; cur: Pt; seed: number; rect?: Rect } | null>(null); // dragging out a brush stamp or a sketch shape
   const cur = useRef<{ id: number; stroke: Stroke; start: number; snapped?: boolean; rect?: Rect; finger?: boolean } | null>(null);
   const erase = useRef<{ id: number; last: Pt; r: number; mode: "stroke" | "pixel"; removed: Stroke[]; added: Set<Stroke> } | null>(null);
   const lasso = useRef<{ id: number; pts: Pt[] } | null>(null);
@@ -135,7 +141,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     media.get(src).then((b) => { imgs.current.set(src, b); scheduleBase(); });
     return null;
   };
-  const layer = (): ItemLayer => ({ items: items.current.values(), hidden: hiddenItems.current, image: getImage, pdf: (it, px) => pdfs.bitmap(it, px) });
+  const layer = (): ItemLayer => ({ items: items.current.values(), hidden: hiddenItems.current, image: getImage, pdf: (it, px) => pdfs.bitmap(it, px), stamp: (b, c) => tipCanvas(b, c) });
   const replayInfo = (): Replay | null => { const p = audio.player; return p.active && p.rec ? { from: p.rec.startedAt, to: p.rec.startedAt + Math.max(p.rec.durationMs, 1), at: p.at } : null; };
   const doPaint = () => {
     if (!baseEl.current) return;
@@ -163,6 +169,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     clear(ctx);
     applyCamera(ctx, cam.current, dpr);
     if (cur.current) paintStroke(ctx, cur.current.stroke, false);
+    const pl = place.current;
+    if (pl) { const d = placeDraft(pl); if (d) { ctx.save(); ctx.globalAlpha = 0.85; paintItem(ctx, d, layer()); ctx.restore(); } }
     const L = lasso.current;
     if (L && L.pts.length > 1) {
       ctx.save(); ctx.setLineDash([6 / z, 5 / z]); ctx.lineWidth = 1.5 / z; ctx.strokeStyle = ACCENT;
@@ -312,12 +320,12 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (!e) return;
     editRef.current = null; hiddenItems.current = null; setEditing(null);
     const text = e.text.replace(/\s+$/, "");
-    if (!e.orig) { if (text) commit({ removed: [], added: [], addedItems: [{ id: e.id, k: "text", x: e.x, y: e.y, w: e.w, text, size: e.size, color: e.color }] }); }
+    if (!e.orig) { if (text) commit({ removed: [], added: [], addedItems: [{ id: e.id, k: "text", x: e.x, y: e.y, w: e.w, text, size: e.size, color: e.color, ...(e.font ? { font: e.font } : {}) }] }); }
     else if (!text) commit({ removed: [], added: [], removedItems: [e.orig] });
-    else if (text !== e.orig.text || e.w !== e.orig.w) commit({ removed: [], added: [], removedItems: [e.orig], addedItems: [{ ...e.orig, text, w: e.w }] });
+    else if (text !== e.orig.text || e.w !== e.orig.w || (e.font ?? "") !== (e.orig.font ?? "")) commit({ removed: [], added: [], removedItems: [e.orig], addedItems: [{ ...e.orig, text, w: e.w, font: e.font || undefined }] });
     scheduleBase();
   };
-  const newText = (at: Pt, text = ""): TextItem => ({ id: crypto.randomUUID(), k: "text", x: r2(at.x), y: r2(at.y), w: 300, text, size: S.current.textSize, color: S.current.textColor });
+  const newText = (at: Pt, text = ""): TextItem => ({ id: crypto.randomUUID(), k: "text", x: r2(at.x), y: r2(at.y), w: 300, text, size: S.current.textSize, color: S.current.textColor, ...(S.current.textFont ? { font: S.current.textFont } : {}) });
   const insertText = (text: string) => {
     const c = cam.current, raw = newText(toWorld(c, size.current.w / 2 - 150 * c.zoom, size.current.h / 2 - 20 * c.zoom), text.trim());
     const su = SU.current, pp = su ? placeInPages(su, raw.x, raw.y, raw.w, 60) : null, it = pp ? { ...raw, x: r2(pp.x), y: r2(pp.y) } : raw;
@@ -385,9 +393,14 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   };
   const addFile = (f: File, at?: Pt) => (f.type === "application/pdf" || /\.pdf$/i.test(f.name) ? insertPdf(f, at) : insertImage(f, at));
   /** Export… : PNG (whole note or what is on screen) or PDF. Everything the screen shows is included, ink stays sharp. */
+  const prepareAssets = async (all: Item[]) => { // brush pictures and fonts used by the note must be ready before it is drawn into a file
+    await ensureTips(all.flatMap((i) => (i.k === "stamp" ? [i.brush] : [])));
+    await ensureFonts(all.flatMap((i) => (i.k === "text" ? [i.font] : [])));
+  };
   const doExport = async () => {
     if (editRef.current) finishEdit();
     const all = [...items.current.values()], hasPdf = all.some((i) => i.k === "pdf"), su = SU.current;
+    await prepareAssets(all);
     const rect = su ? pagesBounds(su) : contentBounds(index.current, all); // a template note exports its whole pages, even when still blank
     if (!rect) return onNotice("Nothing to export yet: write or insert something first.");
     const kind = await choose("Export this note as…", [
@@ -435,10 +448,29 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (then) then(); else fit();
     scheduleBase();
   };
-  const pickTpl = async () => {
+  /** The stamp or shape that the current drag would make (null: too small / nothing chosen). */
+  const placeDraft = (p: { kind: "stamp" | "shape"; start: Pt; cur: Pt; seed: number }): StampItem | ShapeItem | null => {
+    const st = S.current, su = SU.current;
+    if (p.kind === "stamp") {
+      const b = brushInfo(st.brush); if (!b) return null;
+      const r = stampRect(b.w / b.h, p.start.x, p.start.y, p.cur.x, p.cur.y);
+      let { x, y, w, h } = r;
+      if (su) { const k = Math.min(1, (PAGE_W * 0.95) / w, ((su.h ?? PAGE_H) * 0.95) / h); w *= k; h *= k; const at = placeInPages(su, x, y, w, h); x = at.x; y = at.y; }
+      return { id: crypto.randomUUID(), k: "stamp", x: r2(x), y: r2(y), w: r2(w), h: r2(h), brush: b.id, color: st.penColor };
+    }
+    const w = Math.abs(p.cur.x - p.start.x), h = Math.abs(p.cur.y - p.start.y);
+    if (Math.max(w, h) < 6) return null;
+    return { id: crypto.randomUUID(), k: "shape", shape: st.shape, x: r2(Math.min(p.start.x, p.cur.x)), y: r2(Math.min(p.start.y, p.cur.y)), w: r2(w), h: r2(h), color: st.penColor, sw: st.penWidth, fill: st.shapeFill, rough: st.shapeRough, seed: p.seed, ...(p.cur.x < p.start.x ? { fx: true } : {}), ...(p.cur.y < p.start.y ? { fy: true } : {}) };
+  };
+  const [libTab, setLibTab] = useState<LibraryTab | null>(null);
+  const lastLibTab = useRef<LibraryTab>("brushes");
+  const chooseFont = (id: string) => { patch({ textFont: id }); const e = editRef.current; if (e) { editRef.current = { ...e, font: id || undefined }; setEditing(editRef.current); } };
+  useEffect(() => { const a = subscribeBrushes(() => scheduleBase()), b = subscribeFonts(() => scheduleBase()); return () => { a(); b(); }; }, []); // pictures / fonts that finished loading
+
+  const pickTpl = async (chosen?: string) => {
     if (editRef.current) finishEdit();
     const cur = SU.current, all = [...items.current.values()];
-    const t = await pickTemplate(cur ? "Change the page template" : "Choose a page template", cur ? cur.t : "", "Use this template", true);
+    const t = chosen ?? await pickTemplate(cur ? "Change the page template" : "Choose a page template", cur ? cur.t : "", "Use this template", true);
     if (t === null || t === (cur?.t ?? "")) return;
     try { localStorage.setItem("pen.lastTemplate", t); } catch { /* ignore */ }
     if (t && all.some((i) => i.k === "pdf")) return onNotice("This note has imported PDF pages, so it can't use a page template.");
@@ -480,6 +512,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     const rect = su ? pageRect(0, su.h) : contentBounds(index.current, all, 30);
     if (!rect) return;
     try {
+      await prepareAssets(all);
       const bmp = su ? await artBitmap(su.t) : null;
       const pages: PagesDraw | null = su ? { rects: [rect], art: () => bmp, paper: templateOf(su.t).paper, desk: "#d5dae1" } : null;
       const w = rect.maxX - rect.minX, h = rect.maxY - rect.minY;
@@ -641,19 +674,27 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (t === "mouse" && (e.button === 1 || space.current)) { pan.current = { id: e.pointerId, last: local(e) }; e.currentTarget.setPointerCapture(e.pointerId); return; }
     const eraserEnd = t === "pen" && (e.button === 5 || (e.buttons & 32) !== 0);
     if (e.button !== 0 && !eraserEnd) return;
-    if (cur.current || erase.current || lasso.current || drag.current) return;
+    if (cur.current || erase.current || lasso.current || drag.current || place.current) return;
     const tool: ToolName = eraserEnd ? "eraser" : S.current.tool;
     const sp = local(e), w = toWorld(cam.current, sp.x, sp.y);
     e.currentTarget.setPointerCapture(e.pointerId);
     if (editRef.current) finishEdit(); // clicking the canvas commits the text being typed
     if (tool.includes(":")) { plug.current = { id: e.pointerId, tool }; plugins.toolEvent(tool, "down", pev(e.nativeEvent, true)); return; } // plugin pen tool
     if (tool === "listen") { listenAt(w); return; }
+    if (tool === "stamp" || tool === "shape") { // drag out a brush stamp / a sketch shape
+      if (tool === "stamp" && !(S.current.brush && brushInfo(S.current.brush))) { setLibTab("brushes"); return; } // no brush yet: open the brush library
+      const su = SU.current; let rect: Rect | undefined;
+      if (su) { const pi = pageAt(su, w.x, w.y); if (pi < 0) return; rect = pageRect(pi, su.h); }
+      place.current = { id: e.pointerId, kind: tool as "stamp" | "shape", start: w, cur: w, seed: Math.floor(Math.random() * 2 ** 30) + 1, rect };
+      scheduleLive();
+      return;
+    }
     if (tool === "text") {
       const hit = hitItem(items.current.values(), w.x, w.y, "text") as TextItem | null;
       const su = SU.current; let at = { x: w.x, y: w.y };
       if (!hit && su) { if (pageAt(su, w.x, w.y) < 0) return; at = placeInPages(su, w.x, w.y, 300, 40); } // new text boxes start on a page, fully inside it
-      startEdit(hit ? { id: hit.id, x: hit.x, y: hit.y, w: hit.w, size: hit.size, color: hit.color, text: hit.text, orig: hit }
-        : { id: crypto.randomUUID(), x: r2(at.x), y: r2(at.y), w: 300, size: S.current.textSize, color: S.current.textColor, text: "", orig: null });
+      startEdit(hit ? { id: hit.id, x: hit.x, y: hit.y, w: hit.w, size: hit.size, color: hit.color, text: hit.text, font: hit.font, orig: hit }
+        : { id: crypto.randomUUID(), x: r2(at.x), y: r2(at.y), w: 300, size: S.current.textSize, color: S.current.textColor, text: "", font: S.current.textFont || undefined, orig: null });
       return;
     }
 
@@ -701,6 +742,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     }
     if (S.current.tool === "eraser" && t !== "touch") { hover.current = local(e); if (!erase.current) scheduleLive(); }
     if (cur.current && e.pointerId === cur.current.id) { addPoints(e); armHold(e); scheduleLive(); return; }
+    if (place.current && e.pointerId === place.current.id) { const w = worldOf(e), r = place.current.rect, [x, y] = r ? clampTo(r, w.x, w.y) : [w.x, w.y]; place.current.cur = { x, y }; scheduleLive(); return; }
     const er = erase.current;
     if (er && e.pointerId === er.id) { for (const ev of events(e)) { const w = worldOf(ev); eraseAt(er.last, w); er.last = w; } scheduleLive(); return; }
     const L = lasso.current;
@@ -748,6 +790,14 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     const id = e.pointerId;
     if (e.pointerType === "touch") { touches.current.delete(id); if (touches.current.size < 2) pinch.current = null; }
     if (plug.current?.id === id) { const tool = plug.current.tool; plug.current = null; plugins.toolEvent(tool, "up", pev(e.nativeEvent, false)); return; }
+    if (place.current?.id === id) {
+      const pl = place.current; place.current = null;
+      const item = placeDraft(pl);
+      clear(liveCtx());
+      if (item) commit({ removed: [], added: [], removedItems: [], addedItems: [item] });
+      scheduleLive();
+      return;
+    }
     if (cur.current?.id === id) {
       const { stroke } = cur.current;
       cur.current = null; clearHold();
@@ -827,7 +877,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   return (
     <div className="ink-root">
       <AudioBar recs={recs} audio={audio} onStart={startRecording} onStop={stopRecording} onDelete={removeRec} onError={onError} />
-      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} dark={dark} rec={rec} focus={{ on: focus, toggle: () => setFocus((f) => !f) }} tpl={{ pages: setup?.n ?? 0, canRemove: lastPageEmpty(), onPick: pickTpl, onAdd: addPage, onRemove: removePage }} plugin={{ tools: plugins.tools(), buttons: plugins.buttons(), hasCommands: plugins.commands().length > 0, onButton: (p, id) => runPlugin(() => plugins.clickButton(p, id)), onCommands: runCommands }} />
+      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} dark={dark} rec={rec} lib={{ open: () => setLibTab(lastLibTab.current) }} onFont={chooseFont} focus={{ on: focus, toggle: () => setFocus((f) => !f) }} tpl={{ pages: setup?.n ?? 0, canRemove: lastPageEmpty(), onPick: pickTpl, onAdd: addPage, onRemove: removePage }} plugin={{ tools: plugins.tools(), buttons: plugins.buttons(), hasCommands: plugins.commands().length > 0, onButton: (p, id) => runPlugin(() => plugins.clickButton(p, id)), onCommands: runCommands }} />
       <input ref={fileEl} type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" multiple hidden
         onChange={(e) => { [...(e.target.files ?? [])].forEach((f) => addFile(f)); e.target.value = ""; }} />
       <div className="ink-wrap" ref={wrap}
@@ -844,7 +894,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
           onPointerLeave={() => { hover.current = null; scheduleLive(); }} onContextMenu={(e) => e.preventDefault()} />
         {editing && (
           <textarea ref={taRef} className="ink-text" rows={1} spellCheck={false} value={editing.text} aria-label="Text box"
-            style={{ left: (editing.x - c0.x) * c0.zoom, top: (editing.y - c0.y) * c0.zoom, width: editing.w * c0.zoom, fontSize: editing.size * c0.zoom, color: editing.color, ...(dark ? { background: "rgba(45,45,47,.92)" } : {}) }}
+            style={{ left: (editing.x - c0.x) * c0.zoom, top: (editing.y - c0.y) * c0.zoom, width: editing.w * c0.zoom, fontSize: editing.size * c0.zoom, fontFamily: familyFor(editing.font), color: editing.color, ...(dark ? { background: "rgba(45,45,47,.92)" } : {}) }}
             onChange={(e) => { editRef.current = { ...editRef.current!, text: e.target.value }; setEditing(editRef.current); }}
             onBlur={finishEdit}
             onKeyDown={(e) => { if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key === "Enter")) { e.preventDefault(); finishEdit(); } }} />
@@ -862,6 +912,13 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
             <span className="cur">{pageIdx + 1}</span><span className="bar" aria-hidden /><span>{setup.n}</span>
             <button aria-label="Next page" disabled={pageIdx >= setup.n - 1} onClick={() => goPage(pageIdx + 1)}><Icon name="chevDown" size={16} /></button>
           </div>
+        )}
+        {libTab && (
+          <LibraryDialog tab={libTab} onTab={(t) => { lastLibTab.current = t; setLibTab(t); }} onClose={() => setLibTab(null)}
+            brush={S.current.brush} font={S.current.textFont} template={setup?.t ?? null}
+            onBrush={(id) => { patch({ brush: id, tool: "stamp" }); void ensureTips([id]); setLibTab(null); }}
+            onFont={(id) => { chooseFont(id); if (S.current.tool !== "text" && !editRef.current) patch({ tool: "text" }); }}
+            onTemplate={(id) => { setLibTab(null); void pickTpl(id); }} />
         )}
         <div className="ink-hud">
           <button aria-label="Zoom out" onClick={() => step(1 / 1.25)}>−</button>

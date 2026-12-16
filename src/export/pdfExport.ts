@@ -1,8 +1,8 @@
 import { PDFDocument, pushGraphicsState, popGraphicsState, concatTransformationMatrix, rectangle, clip, endPath, moveTo, appendBezierCurve, closePath, fill, setFillingRgbColor, setGraphicsState, drawObject, type PDFOperator, type PDFPage } from "pdf-lib";
-import type { ImageItem, Item, PdfPageItem, Stroke, TextItem } from "../vault/types";
+import type { ImageItem, Item, PdfPageItem, ShapeItem, StampItem, Stroke, TextItem } from "../vault/types";
 import { strokeBounds, intersects, type Rect } from "../ink/bounds";
 import { strokeOutline, HL_ALPHA } from "../ink/render";
-import { itemBounds, type Measure } from "../ink/items";
+import { itemBounds, rasterBounds, type Measure } from "../ink/items";
 import { sniffImage } from "../vault/media";
 import { PAGE_H, PAGE_W, pageRect } from "../templates/pages";
 
@@ -11,7 +11,7 @@ export interface ExportDeps {
   pdfBytes(src: string): Promise<Uint8Array>;
   imageBytes(src: string): Promise<Uint8Array>;
   /** Text boxes are rasterised (keeps any Unicode and looks identical to the screen). */
-  rasterizeText(item: TextItem): Promise<Uint8Array>;
+  rasterizeText(item: TextItem | StampItem | ShapeItem): Promise<Uint8Array>; // text, brush stamps and sketch shapes are drawn to a picture
   /** Convert gif/webp (unsupported by PDF) to PNG. */
   toPng(bytes: Uint8Array): Promise<Uint8Array>;
   /** Text metrics; defaults to the browser canvas (tests inject a fake). */
@@ -65,11 +65,11 @@ async function drawLayer(L: Layer, target: PDFPage, m: M6, view: Rect) {
   const { d, out } = L;
   const ops: PDFOperator[] = [pushGraphicsState(), concatTransformationMatrix(...m), rectangle(view.minX, view.minY, view.maxX - view.minX, view.maxY - view.minY), clip(), endPath()];
   for (const o of L.overlay) { // images and text (under the ink)
-    if (!intersects(itemBounds(o, d.measure), view)) continue;
+    if (!intersects(rasterBounds(o, d.measure), view)) continue;
     const img = o.k === "image"
       ? await L.embed(o.src, async () => { const b = await d.imageBytes((o as ImageItem).src); const k = sniffImage(b); return k === "png" || k === "jpg" ? { bytes: b, kind: k } : { bytes: await d.toPng(b), kind: "png" as const }; })
-      : await L.embed("text:" + o.id + ":" + (o as TextItem).text + ":" + (o as TextItem).size, async () => ({ bytes: await d.rasterizeText(o as TextItem), kind: "png" as const }));
-    const name = target.node.newXObject("Img", img.ref), b = itemBounds(o, d.measure);
+      : await L.embed("item:" + o.id + ":" + JSON.stringify(o), async () => ({ bytes: await d.rasterizeText(o as TextItem | StampItem | ShapeItem), kind: "png" as const }));
+    const name = target.node.newXObject("Img", img.ref), b = rasterBounds(o, d.measure);
     ops.push(pushGraphicsState(), concatTransformationMatrix(b.maxX - b.minX, 0, 0, -(b.maxY - b.minY), b.minX, b.maxY), drawObject(name), popGraphicsState());
   }
   let hlName: ReturnType<typeof target.node.newExtGState> | null = null;

@@ -14,7 +14,7 @@ import NoteView from "./NoteView";
 import { useDialogs } from "./ui/Dialogs";
 import { DEFAULT_TEMPLATE, allTemplates, templateOf } from "./templates/catalog";
 import { PAGE_H } from "./templates/pages";
-import { setCustomVault } from "./templates/custom";
+import { setLibraryVault } from "./library";
 import SettingsView from "./ui/SettingsView";
 import FolderGallery from "./ui/FolderGallery";
 import NoteThumb from "./ui/NoteThumb";
@@ -110,7 +110,7 @@ export default function App() {
     ph.load().catch((e) => setError(msg(e))); // enabled plugins start in the background; the library never waits for them
     const l = new LibraryIndex(v.fs);
     await l.load();
-    setCustomVault(v.fs); // templates the user added live in this vault
+    setLibraryVault(v.fs); // templates, brushes and fonts the user added live in this vault
     setLib(l); setVault(v); setVaultName(name); setDir(""); setOpen(null); setView({ k: "all" }); setQuery("");
     const t = await v.tree();
     setTree(t);

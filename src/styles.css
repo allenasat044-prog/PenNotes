@@ -207,3 +207,23 @@ body.focus-mode .nb-main .note{height:100vh}
 .fg-name{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fg-sub{color:var(--mute);font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fg-acts{display:flex;justify-content:flex-end;gap:2px;padding:0 8px 8px}.fg-acts button.ico{border:0;background:transparent;border-radius:8px;padding:6px;color:inherit}.fg-acts button.ico:hover{background:var(--hover)}
 .tpl-mine img,.tpl-mine .tpl-swatch{width:36px;height:46px;object-fit:contain;border:1px solid var(--line);border-radius:4px;flex:none}.tpl-mine .tpl-swatch{display:block}
+/* ---- library (brushes, fonts, templates), stamp and shape tools ---- */
+.dlg.lib{width:min(940px,94vw);max-height:90vh;display:flex;flex-direction:column;padding:16px 18px}.dlg.lib[open]{display:flex}
+.lib-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.lib-head h3{margin:0}.lib-add{margin-left:auto}
+.lib-body{overflow-y:auto;flex:1;min-height:0;margin:10px 0;padding-right:6px;max-height:calc(90vh - 160px)}
+.lib-body h4{margin:16px 0 8px;font-size:.8rem;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}.lib-body h4 small{font-weight:400}
+.lib-search{width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--paper);color:inherit;font:inherit;margin:4px 0 6px}
+.lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
+.lib-tile{position:relative;border:2px solid transparent;border-radius:10px;background:var(--paper)}.lib-tile.on{border-color:var(--acc);background:var(--sel)}
+.lib-pick{display:flex;flex-direction:column;gap:4px;width:100%;border:0;background:transparent;padding:8px;color:inherit;border-radius:10px;align-items:center;justify-content:center}
+.lib-grid .lib-pick{height:84px;background:#fff;border:1px solid var(--line);margin:0;padding:6px}.lib-grid .lib-pick img{max-width:100%;max-height:70px;object-fit:contain;display:block}
+.lib-tile.on .lib-pick{outline:2px solid var(--acc)}
+.lib-wait{display:block;width:100%;min-height:40px;background:var(--hover);border-radius:6px}
+.lib-del{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;border:0;background:var(--panel);color:var(--bad);font-size:1rem;line-height:1;padding:0;opacity:0;box-shadow:0 1px 4px rgba(0,0,0,.4)}.lib-tile:hover .lib-del,.lib-fonts li:hover .lib-del,.lib-del:focus-visible{opacity:1}
+.tpl-tile .lib-pick{background:transparent;border:0}.tpl-tile .lib-pick img{width:100%;height:auto;max-height:none;border:1px solid var(--line);border-radius:3px}.lib-cap{font-size:.78rem;text-align:center;overflow-wrap:anywhere}
+.lib-fonts{list-style:none;margin:6px 0;padding:0;display:flex;flex-direction:column;gap:6px}.lib-fonts li{position:relative;border:2px solid transparent;border-radius:10px;background:var(--paper)}.lib-fonts li.on{border-color:var(--acc);background:var(--sel)}
+.lib-font{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:10px 14px;border-radius:10px}.lib-font-name{font-size:.8rem;color:var(--mute)}.lib-font-sample{font-size:1.7rem;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lib-foot{display:flex;justify-content:flex-end}
+.chip-btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:4px 10px;color:inherit;max-width:240px}.chip-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brush-thumb{display:block;width:44px;height:24px;object-fit:contain;background:#fff;border-radius:4px}i.brush-thumb{background:var(--hover)}
+.font-pick{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:inherit;padding:5px 8px;font:inherit;max-width:190px}
