@@ -23,10 +23,9 @@ import { hitItem, itemBounds, paintItem, transformItem, type ItemLayer } from ".
 import { composeOps, itemMostlyInside, splitByLasso } from "./lassoSplit";
 import Icon from "../ui/icons";
 import LibraryDialog, { type LibraryTab } from "../ui/LibraryDialog";
-import { brushInfo, ensureTips, subscribeBrushes, tipCanvas } from "../brushes/registry";
-import { stampRect } from "../brushes/tipPure";
+import { styledWidth } from "./penStyles";
 import { ensureFonts, familyFor, subscribeFonts } from "../fonts/registry";
-import type { ShapeItem, StampItem } from "../vault/types";
+import type { ShapeItem } from "../vault/types";
 import { THUMB_W } from "../vault/thumbs";
 import { recognize } from "./shapes";
 import Toolbar, { fitPalette, loadSettings, saveSettings, type Settings, type ToolName } from "./Toolbar";
@@ -110,7 +109,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const S = useRef(settings); S.current = settings;
   // pointer state
-  const place = useRef<{ id: number; kind: "stamp" | "shape"; start: Pt; cur: Pt; seed: number; rect?: Rect } | null>(null); // dragging out a brush stamp or a sketch shape
+  const place = useRef<{ id: number; start: Pt; cur: Pt; seed: number; rect?: Rect } | null>(null); // dragging out a sketch shape
   const cur = useRef<{ id: number; stroke: Stroke; start: number; snapped?: boolean; rect?: Rect; finger?: boolean } | null>(null);
   const erase = useRef<{ id: number; last: Pt; r: number; mode: "stroke" | "pixel"; removed: Stroke[]; added: Set<Stroke> } | null>(null);
   const lasso = useRef<{ id: number; pts: Pt[] } | null>(null);
@@ -141,7 +140,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     media.get(src).then((b) => { imgs.current.set(src, b); scheduleBase(); });
     return null;
   };
-  const layer = (): ItemLayer => ({ items: items.current.values(), hidden: hiddenItems.current, image: getImage, pdf: (it, px) => pdfs.bitmap(it, px), stamp: (b, c) => tipCanvas(b, c) });
+  const layer = (): ItemLayer => ({ items: items.current.values(), hidden: hiddenItems.current, image: getImage, pdf: (it, px) => pdfs.bitmap(it, px) });
   const replayInfo = (): Replay | null => { const p = audio.player; return p.active && p.rec ? { from: p.rec.startedAt, to: p.rec.startedAt + Math.max(p.rec.durationMs, 1), at: p.at } : null; };
   const doPaint = () => {
     if (!baseEl.current) return;
@@ -393,8 +392,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   };
   const addFile = (f: File, at?: Pt) => (f.type === "application/pdf" || /\.pdf$/i.test(f.name) ? insertPdf(f, at) : insertImage(f, at));
   /** Export… : PNG (whole note or what is on screen) or PDF. Everything the screen shows is included, ink stays sharp. */
-  const prepareAssets = async (all: Item[]) => { // brush pictures and fonts used by the note must be ready before it is drawn into a file
-    await ensureTips(all.flatMap((i) => (i.k === "stamp" ? [i.brush] : [])));
+  const prepareAssets = async (all: Item[]) => { // fonts used by the note must be ready before it is drawn into a file
     await ensureFonts(all.flatMap((i) => (i.k === "text" ? [i.font] : [])));
   };
   const doExport = async () => {
@@ -448,24 +446,17 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (then) then(); else fit();
     scheduleBase();
   };
-  /** The stamp or shape that the current drag would make (null: too small / nothing chosen). */
-  const placeDraft = (p: { kind: "stamp" | "shape"; start: Pt; cur: Pt; seed: number }): StampItem | ShapeItem | null => {
-    const st = S.current, su = SU.current;
-    if (p.kind === "stamp") {
-      const b = brushInfo(st.brush); if (!b) return null;
-      const r = stampRect(b.w / b.h, p.start.x, p.start.y, p.cur.x, p.cur.y);
-      let { x, y, w, h } = r;
-      if (su) { const k = Math.min(1, (PAGE_W * 0.95) / w, ((su.h ?? PAGE_H) * 0.95) / h); w *= k; h *= k; const at = placeInPages(su, x, y, w, h); x = at.x; y = at.y; }
-      return { id: crypto.randomUUID(), k: "stamp", x: r2(x), y: r2(y), w: r2(w), h: r2(h), brush: b.id, color: st.penColor };
-    }
+  /** The sketch shape that the current drag would make (null: too small). */
+  const placeDraft = (p: { start: Pt; cur: Pt; seed: number }): ShapeItem | null => {
+    const st = S.current;
     const w = Math.abs(p.cur.x - p.start.x), h = Math.abs(p.cur.y - p.start.y);
     if (Math.max(w, h) < 6) return null;
     return { id: crypto.randomUUID(), k: "shape", shape: st.shape, x: r2(Math.min(p.start.x, p.cur.x)), y: r2(Math.min(p.start.y, p.cur.y)), w: r2(w), h: r2(h), color: st.penColor, sw: st.penWidth, fill: st.shapeFill, rough: st.shapeRough, seed: p.seed, ...(p.cur.x < p.start.x ? { fx: true } : {}), ...(p.cur.y < p.start.y ? { fy: true } : {}) };
   };
   const [libTab, setLibTab] = useState<LibraryTab | null>(null);
-  const lastLibTab = useRef<LibraryTab>("brushes");
+  const lastLibTab = useRef<LibraryTab>("fonts");
   const chooseFont = (id: string) => { patch({ textFont: id }); const e = editRef.current; if (e) { editRef.current = { ...e, font: id || undefined }; setEditing(editRef.current); } };
-  useEffect(() => { const a = subscribeBrushes(() => scheduleBase()), b = subscribeFonts(() => scheduleBase()); return () => { a(); b(); }; }, []); // pictures / fonts that finished loading
+  useEffect(() => subscribeFonts(() => scheduleBase()), []); // fonts that finished loading
 
   const pickTpl = async (chosen?: string) => {
     if (editRef.current) finishEdit();
@@ -681,11 +672,10 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (editRef.current) finishEdit(); // clicking the canvas commits the text being typed
     if (tool.includes(":")) { plug.current = { id: e.pointerId, tool }; plugins.toolEvent(tool, "down", pev(e.nativeEvent, true)); return; } // plugin pen tool
     if (tool === "listen") { listenAt(w); return; }
-    if (tool === "stamp" || tool === "shape") { // drag out a brush stamp / a sketch shape
-      if (tool === "stamp" && !(S.current.brush && brushInfo(S.current.brush))) { setLibTab("brushes"); return; } // no brush yet: open the brush library
+    if (tool === "shape") { // drag out a sketch shape
       const su = SU.current; let rect: Rect | undefined;
       if (su) { const pi = pageAt(su, w.x, w.y); if (pi < 0) return; rect = pageRect(pi, su.h); }
-      place.current = { id: e.pointerId, kind: tool as "stamp" | "shape", start: w, cur: w, seed: Math.floor(Math.random() * 2 ** 30) + 1, rect };
+      place.current = { id: e.pointerId, start: w, cur: w, seed: Math.floor(Math.random() * 2 ** 30) + 1, rect };
       scheduleLive();
       return;
     }
@@ -724,7 +714,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     const hl = tool === "highlighter", st = S.current;
     cur.current = {
       id: e.pointerId, start: e.nativeEvent.timeStamp, rect, finger: t === "touch",
-      stroke: { id: crypto.randomUUID(), tool: hl ? "highlighter" : "pen", color: hl ? st.hlColor : st.penColor, width: hl ? st.hlWidth : st.penWidth, t0: Date.now(), simulatePressure: t !== "pen", points: [] },
+      stroke: { id: crypto.randomUUID(), tool: hl ? "highlighter" : "pen", color: hl ? st.hlColor : st.penColor, width: hl ? st.hlWidth : styledWidth(st.penStyle, st.penWidth), t0: Date.now(), simulatePressure: t !== "pen", ...(!hl && st.penStyle ? { style: st.penStyle } : {}), points: [] },
     };
     addPoints(e); armHold(e); scheduleLive();
   };
@@ -915,8 +905,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
         )}
         {libTab && (
           <LibraryDialog tab={libTab} onTab={(t) => { lastLibTab.current = t; setLibTab(t); }} onClose={() => setLibTab(null)}
-            brush={S.current.brush} font={S.current.textFont} template={setup?.t ?? null}
-            onBrush={(id) => { patch({ brush: id, tool: "stamp" }); void ensureTips([id]); setLibTab(null); }}
+            font={S.current.textFont} template={setup?.t ?? null}
             onFont={(id) => { chooseFont(id); if (S.current.tool !== "text" && !editRef.current) patch({ tool: "text" }); }}
             onTemplate={(id) => { setLibTab(null); void pickTpl(id); }} />
         )}

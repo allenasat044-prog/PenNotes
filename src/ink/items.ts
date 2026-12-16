@@ -69,9 +69,9 @@ export function transformItem(i: Item, ax: number, ay: number, k: number, dx: nu
   return i.k === "text" ? { ...i, x, y, w: r2(i.w * k), size: Math.max(4, r2(i.size * k)) } : { ...i, x, y, w: r2(i.w * k), h: r2(i.h * k) };
 }
 
-export interface ItemLayer { items: Iterable<Item>; hidden: Set<Item> | null; image(src: string): ImageBitmap | null; pdf(item: PdfPageItem, pxWidth: number): ImageBitmap | null; /** A brush picture tinted with a colour (null while it is still loading). */ stamp?(brush: string, color: string): CanvasImageSource | null }
+export interface ItemLayer { items: Iterable<Item>; hidden: Set<Item> | null; image(src: string): ImageBitmap | null; pdf(item: PdfPageItem, pxWidth: number): ImageBitmap | null; }
 
-export function paintItem(ctx: CanvasRenderingContext2D, i: Item, layer: Pick<ItemLayer, "image" | "pdf" | "stamp">) {
+export function paintItem(ctx: CanvasRenderingContext2D, i: Item, layer: Pick<ItemLayer, "image" | "pdf">) {
   if (i.k === "text") {
     const { lines } = layoutText(i), lh = i.size * LINE;
     ctx.fillStyle = i.color; ctx.font = FONT(i.size, i.font); ctx.textBaseline = "top";
@@ -82,10 +82,6 @@ export function paintItem(ctx: CanvasRenderingContext2D, i: Item, layer: Pick<It
     ctx.fillStyle = "#fff"; ctx.fillRect(i.x, i.y, i.w, i.h);
     if (bmp) ctx.drawImage(bmp, i.x, i.y, i.w, i.h);
     ctx.strokeStyle = "rgba(60,70,80,.3)"; ctx.lineWidth = 1 / a; ctx.strokeRect(i.x, i.y, i.w, i.h);
-  } else if (i.k === "stamp") {
-    const tip = layer.stamp?.(i.brush, i.color);
-    if (tip) ctx.drawImage(tip, i.x, i.y, i.w, i.h);
-    else { ctx.fillStyle = "rgba(120,135,150,.15)"; ctx.fillRect(i.x, i.y, i.w, i.h); } // loading
   } else if (i.k === "shape") {
     paintShape(ctx, i);
   } else {

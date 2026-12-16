@@ -1,9 +1,9 @@
-import { getStroke } from "perfect-freehand";
 import type { Stroke } from "../vault/types";
 import { intersects, strokeBounds, type Rect } from "./bounds";
 import type { StrokeIndex } from "./spatial";
 import { paintItems, type ItemLayer } from "./items";
 import { replayState, type Replay } from "./replay";
+import { penStyle, shapeToSvg, strokeShape } from "./penStyles";
 
 /** x,y = WORLD point at the viewport's top-left. screen = (world - cam) * zoom */
 export interface Camera { x: number; y: number; zoom: number }
@@ -18,29 +18,12 @@ export function fitCamera(b: Rect, w: number, h: number, pad = 48): Camera {
   return { zoom, x: (b.minX + b.maxX) / 2 - w / (2 * zoom), y: (b.minY + b.maxY) / 2 - h / (2 * zoom) };
 }
 
-const avg = (a: number, b: number) => (a + b) / 2;
-function outlineToSvg(p: number[][]): string {
-  if (p.length < 4) return "";
-  let a = p[0], b = p[1];
-  const c = p[2];
-  let d = `M${a[0].toFixed(2)},${a[1].toFixed(2)} Q${b[0].toFixed(2)},${b[1].toFixed(2)} ${avg(b[0], c[0]).toFixed(2)},${avg(b[1], c[1]).toFixed(2)} T`;
-  for (let i = 2; i < p.length - 1; i++) {
-    a = p[i]; b = p[i + 1];
-    d += `${avg(a[0], b[0]).toFixed(2)},${avg(a[1], b[1]).toFixed(2)} `;
-  }
-  return d + "Z";
-}
-
-/** Outline polygon of a stroke (also used by the PDF exporter so print matches screen). */
+/** Outline polygon of a stroke (kept for callers that want one outline; pen styles can be several pieces, see strokeShape). */
 export function strokeOutline(s: Stroke, final: boolean): number[][] {
-  const hl = s.tool === "highlighter"; // highlighter: constant width, no pressure
-  return getStroke(s.points, {
-    size: s.width, thinning: hl ? 0 : 0.6, smoothing: 0.5, streamline: 0.5,
-    simulatePressure: hl ? false : !!s.simulatePressure, last: final,
-  });
+  return strokeShape(s, final).polys[0] ?? [];
 }
 export function buildPath(s: Stroke, final: boolean): Path2D {
-  return new Path2D(outlineToSvg(strokeOutline(s, final)));
+  return new Path2D(shapeToSvg(strokeShape(s, final)));
 }
 
 // Both caches are filled lazily, only for strokes that actually get drawn.
@@ -65,9 +48,37 @@ export function applyCamera(ctx: CanvasRenderingContext2D, c: Camera, dpr: numbe
   ctx.setTransform(s, 0, 0, s, -c.x * s, -c.y * s);
 }
 export const HL_ALPHA = 0.38;
+/** Pencil texture: a small tile of speckled ink in the stroke colour, repeated over the stroke. */
+const grainPatterns = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasPattern>>();
+const grainTiles = new Map<string, HTMLCanvasElement>();
+function grainFill(ctx: CanvasRenderingContext2D, color: string): CanvasPattern | string {
+  let per = grainPatterns.get(ctx);
+  if (!per) grainPatterns.set(ctx, (per = new Map()));
+  let pat = per.get(color);
+  if (pat) return pat;
+  let tile = grainTiles.get(color);
+  if (!tile) {
+    const N = 96;
+    tile = document.createElement("canvas"); tile.width = tile.height = N;
+    const c = tile.getContext("2d");
+    if (!c) return color;
+    c.fillStyle = color; c.fillRect(0, 0, N, N);
+    const img = c.getImageData(0, 0, N, N);
+    let seed = 1337; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296); // same grain every time
+    for (let i = 3; i < img.data.length; i += 4) img.data[i] = rnd() < 0.18 ? 0 : Math.round(140 + 115 * rnd());
+    c.putImageData(img, 0, 0);
+    grainTiles.set(color, tile);
+  }
+  const made = ctx.createPattern(tile, "repeat");
+  if (!made) return color;
+  if (typeof DOMMatrix !== "undefined") made.setTransform(new DOMMatrix().scale(0.5)); // 1 tile pixel = half a world unit
+  per.set(color, made);
+  return made;
+}
 export function paintStroke(ctx: CanvasRenderingContext2D, s: Stroke, final = true) {
-  ctx.globalAlpha = s.tool === "highlighter" ? HL_ALPHA : 1;
-  ctx.fillStyle = s.color;
+  const hl = s.tool === "highlighter", st = penStyle(s.style);
+  ctx.globalAlpha = hl ? HL_ALPHA : st.alpha;
+  ctx.fillStyle = !hl && st.grain ? grainFill(ctx, s.color) : s.color;
   ctx.fill(final ? committedPath(s) : buildPath(s, false));
   ctx.globalAlpha = 1;
 }

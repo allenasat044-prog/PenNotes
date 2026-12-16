@@ -7,6 +7,7 @@ import { journalPath } from "./paths";
 export type SaveStatus = "saved" | "saving" | "unsaved";
 export interface SessionHooks { onStatus?(s: SaveStatus): void; onError?(msg: string): void }
 export interface SessionOpts { flushMs?: number; compactLines?: number; compactBytes?: number }
+const isStamp = (it: unknown) => (it as { k?: string }).k === "stamp"; // the removed brush-stamp item kind
 export interface OpenInfo { strokes: Stroke[]; items: Item[]; recordings: Recording[]; view?: View; setup: PageSetup | null }
 /** One undoable edit. Strokes and items are immutable: an edit removes old objects and adds new ones (an item may keep its id). */
 export type Op = { removed: Stroke[]; added: Stroke[]; removedItems?: Item[]; addedItems?: Item[] };
@@ -58,7 +59,7 @@ export class NoteSession {
       this.meta = { id: raw.id, createdAt: raw.createdAt, pageId: pg?.id ?? uid() };
       this.snapSeq = this.seq = raw.seq ?? 0;
       for (const rec of pg?.strokes ?? []) { const s = lazyStroke(rec); this.strokes.set(s.id, s); }
-      for (const it of pg?.items ?? []) this.items.set(it.id, it);
+      for (const it of pg?.items ?? []) if (!isStamp(it)) this.items.set(it.id, it); // brush stamps no longer exist: old ones are dropped on the next save
       for (const r of pg?.recordings ?? []) this.recs.set(r.id, r);
       this.setup = normalizeSetup(pg?.setup);
     } else if (raw.version === 1) {
@@ -89,7 +90,7 @@ export class NoteSession {
     for (const id of j.r ?? []) this.strokes.delete(id);
     for (const rec of j.a ?? []) { const s = lazyStroke(rec); this.strokes.set(s.id, s); }
     for (const id of j.ir ?? []) this.items.delete(id);
-    for (const it of j.ia ?? []) this.items.set(it.id, it);
+    for (const it of j.ia ?? []) if (!isStamp(it)) this.items.set(it.id, it);
     for (const id of j.rr ?? []) this.recs.delete(id);
     for (const r of j.ra ?? []) this.recs.set(r.id, r);
     if (j.v) this.view = j.v;

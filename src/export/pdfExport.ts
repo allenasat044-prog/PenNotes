@@ -1,7 +1,8 @@
-import { PDFDocument, pushGraphicsState, popGraphicsState, concatTransformationMatrix, rectangle, clip, endPath, moveTo, appendBezierCurve, closePath, fill, setFillingRgbColor, setGraphicsState, drawObject, type PDFOperator, type PDFPage } from "pdf-lib";
-import type { ImageItem, Item, PdfPageItem, ShapeItem, StampItem, Stroke, TextItem } from "../vault/types";
+import { PDFDocument, pushGraphicsState, popGraphicsState, concatTransformationMatrix, rectangle, clip, endPath, moveTo, lineTo, appendBezierCurve, closePath, fill, setFillingRgbColor, setGraphicsState, drawObject, type PDFOperator, type PDFPage } from "pdf-lib";
+import type { ImageItem, Item, PdfPageItem, ShapeItem, Stroke, TextItem } from "../vault/types";
 import { strokeBounds, intersects, type Rect } from "../ink/bounds";
-import { strokeOutline, HL_ALPHA } from "../ink/render";
+import { HL_ALPHA } from "../ink/render";
+import { penStyle, strokeShape } from "../ink/penStyles";
 import { itemBounds, rasterBounds, type Measure } from "../ink/items";
 import { sniffImage } from "../vault/media";
 import { PAGE_H, PAGE_W, pageRect } from "../templates/pages";
@@ -11,7 +12,7 @@ export interface ExportDeps {
   pdfBytes(src: string): Promise<Uint8Array>;
   imageBytes(src: string): Promise<Uint8Array>;
   /** Text boxes are rasterised (keeps any Unicode and looks identical to the screen). */
-  rasterizeText(item: TextItem | StampItem | ShapeItem): Promise<Uint8Array>; // text, brush stamps and sketch shapes are drawn to a picture
+  rasterizeText(item: TextItem | ShapeItem): Promise<Uint8Array>; // text and sketch shapes are drawn to a picture
   /** Convert gif/webp (unsupported by PDF) to PNG. */
   toPng(bytes: Uint8Array): Promise<Uint8Array>;
   /** Text metrics; defaults to the browser canvas (tests inject a fake). */
@@ -45,6 +46,12 @@ function outlineOps(p: number[][]): PDFOperator[] {
   return ops;
 }
 
+/** Straight-edged polygon (flat-nib pens). */
+function polygonOps(p: number[][]): PDFOperator[] {
+  if (p.length < 3) return [];
+  return [moveTo(p[0][0], p[0][1]), ...p.slice(1).map((q) => lineTo(q[0], q[1])), closePath(), fill()];
+}
+
 interface Layer { out: PDFDocument; d: ExportDeps; strokes: Stroke[]; overlay: Item[]; embed(key: string, get: () => Promise<{ bytes: Uint8Array; kind: "png" | "jpg" }>): Promise<import("pdf-lib").PDFImage> }
 function makeLayer(out: PDFDocument, d: ExportDeps): Layer {
   const embedded = new Map<string, import("pdf-lib").PDFImage>();
@@ -68,17 +75,19 @@ async function drawLayer(L: Layer, target: PDFPage, m: M6, view: Rect) {
     if (!intersects(rasterBounds(o, d.measure), view)) continue;
     const img = o.k === "image"
       ? await L.embed(o.src, async () => { const b = await d.imageBytes((o as ImageItem).src); const k = sniffImage(b); return k === "png" || k === "jpg" ? { bytes: b, kind: k } : { bytes: await d.toPng(b), kind: "png" as const }; })
-      : await L.embed("item:" + o.id + ":" + JSON.stringify(o), async () => ({ bytes: await d.rasterizeText(o as TextItem | StampItem | ShapeItem), kind: "png" as const }));
+      : await L.embed("item:" + o.id + ":" + JSON.stringify(o), async () => ({ bytes: await d.rasterizeText(o as TextItem | ShapeItem), kind: "png" as const }));
     const name = target.node.newXObject("Img", img.ref), b = rasterBounds(o, d.measure);
     ops.push(pushGraphicsState(), concatTransformationMatrix(b.maxX - b.minX, 0, 0, -(b.maxY - b.minY), b.minX, b.maxY), drawObject(name), popGraphicsState());
   }
-  let hlName: ReturnType<typeof target.node.newExtGState> | null = null;
+  const alphas = new Map<number, ReturnType<typeof target.node.newExtGState>>();
+  const alphaState = (a: number) => { let n = alphas.get(a); if (!n) { n = target.node.newExtGState(a === HL_ALPHA ? "GSHL" : "GSA" + Math.round(a * 100), out.context.obj({ Type: "ExtGState", ca: a, CA: a })); alphas.set(a, n); } return n; };
   for (const st of L.strokes) { // ink
     if (!intersects(strokeBounds(st), view)) continue;
-    const poly = outlineOps(strokeOutline(st, true));
+    const sh = strokeShape(st, true), poly = sh.smooth ? sh.polys.flatMap(outlineOps) : sh.polys.flatMap(polygonOps);
     if (!poly.length) continue;
+    const alpha = st.tool === "highlighter" ? HL_ALPHA : penStyle(st.style).alpha; // pencil grain is screen/PNG only: the PDF gets a flat soft ink
     ops.push(pushGraphicsState());
-    if (st.tool === "highlighter") { hlName ??= target.node.newExtGState("GSHL", out.context.obj({ Type: "ExtGState", ca: HL_ALPHA, CA: HL_ALPHA })); ops.push(setGraphicsState(hlName)); }
+    if (alpha < 1) ops.push(setGraphicsState(alphaState(alpha)));
     ops.push(setFillingRgbColor(...rgb(st.color)), ...poly, popGraphicsState());
   }
   ops.push(popGraphicsState());

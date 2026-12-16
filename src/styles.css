@@ -225,5 +225,8 @@ body.focus-mode .nb-main .note{height:100vh}
 .lib-font{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:10px 14px;border-radius:10px}.lib-font-name{font-size:.8rem;color:var(--mute)}.lib-font-sample{font-size:1.7rem;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lib-foot{display:flex;justify-content:flex-end}
 .chip-btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:4px 10px;color:inherit;max-width:240px}.chip-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.brush-thumb{display:block;width:44px;height:24px;object-fit:contain;background:#fff;border-radius:4px}i.brush-thumb{background:var(--hover)}
+
 .font-pick{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:inherit;padding:5px 8px;font:inherit;max-width:190px}
+
+/* ---- pen styles picker ---- */
+.seg.pens{gap:2px}.pst{padding:4px 7px;display:inline-flex;align-items:center}.pst svg{display:block;overflow:visible}

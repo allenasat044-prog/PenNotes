@@ -46,7 +46,7 @@ export function encodeStroke(s: Stroke): StrokeRec {
   let rec = encCache.get(s);
   if (!rec) {
     const b = strokeBounds(s), { n, p } = encodePoints(s.points);
-    rec = { id: s.id, t: s.tool === "highlighter" ? "h" : "p", c: s.color, w: s.width, t0: s.t0, ...(s.simulatePressure ? { s: 1 as const } : {}), n, b: [r2(b.minX), r2(b.minY), r2(b.maxX), r2(b.maxY)], p };
+    rec = { id: s.id, t: s.tool === "highlighter" ? "h" : "p", c: s.color, w: s.width, t0: s.t0, ...(s.simulatePressure ? { s: 1 as const } : {}), ...(s.style ? { k: s.style } : {}), n, b: [r2(b.minX), r2(b.minY), r2(b.maxX), r2(b.maxY)], p };
     encCache.set(s, rec);
   }
   return rec;
@@ -56,6 +56,7 @@ export function encodeStroke(s: Stroke): StrokeRec {
 export function lazyStroke(rec: StrokeRec): Stroke {
   const s = { id: rec.id, tool: rec.t === "h" ? "highlighter" : "pen", color: rec.c, width: rec.w, t0: rec.t0 } as Stroke;
   if (rec.s) s.simulatePressure = true;
+  if (rec.k) s.style = rec.k;
   let pts: StrokePoint[] | undefined;
   Object.defineProperty(s, "points", {
     enumerable: true, configurable: true,

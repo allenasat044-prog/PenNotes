@@ -110,7 +110,7 @@ export default function App() {
     ph.load().catch((e) => setError(msg(e))); // enabled plugins start in the background; the library never waits for them
     const l = new LibraryIndex(v.fs);
     await l.load();
-    setLibraryVault(v.fs); // templates, brushes and fonts the user added live in this vault
+    setLibraryVault(v.fs); // templates and fonts the user added live in this vault
     setLib(l); setVault(v); setVaultName(name); setDir(""); setOpen(null); setView({ k: "all" }); setQuery("");
     const t = await v.tree();
     setTree(t);

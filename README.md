@@ -51,8 +51,8 @@ A finite page: you can only write on the page, here the "Haunted house" October 
 - **Safety:** every edit is journaled within about 150 ms (crash recovery), snapshots are replaced atomically, one-click zip backup and restore, clean-up of unused attachments.
 - **Plugins:** sandboxed plugins (pen tools, commands, toolbar buttons, export formats). See `docs/PLUGINS.md`.
 - **Updates inside the app:** Settings > About and updates (or Help > Check for Updates…) looks for a newer release, downloads the installer for your system, checks its SHA-256 and opens it. A button in the sidebar tells you when an update exists.
-- **Library (the "+" in the tool pill):** brushes, fonts and templates in one place, each with a "+ Add" button for your own.
-  - **Brushes:** none are built in; add your own. Pick one, then tap the page to stamp it or drag to set its size; stamps are tinted with the pen colour and can be moved, scaled and deleted like pictures. Add your own Photoshop brush files (.abr, version 6 and newer, even 300 MB packs with hundreds of brushes) or any picture (black on white, or with transparency).
+- **Library (the "+" in the tool pill):** fonts and templates in one place, each with a "+ Add" button for your own.
+  - **Pen styles:** pick one in the row above the colours when the Pen is selected: Fine pen, Fountain pen, Brush pen, Marker, Calligraphy (flat nib) and Pencil (grainy). Press harder for a thicker line and lift for a thinner one; the ends taper. Mouse and finger get speed-based pressure instead. The style is saved with each stroke and exports to PNG and PDF (pencil grain is on screen and PNG only; the PDF gets a flat soft ink).
   - **Fonts:** three built-in handwriting fonts (Just Another Hand, Annie Use Your Telescope, Sue Ellen Francisco) plus your own .ttf / .otf / .woff / .woff2 files, per text box.
   - **Templates:** pick one for the open note or add your own.
 - **Sketch shapes (Rough.js):** the Shapes tool draws rectangles, ellipses, lines, arrows, diamonds, triangles and stars with a hand-drawn look (Neat, Sketchy or Messy; no fill, hatch, cross-hatch or solid). Shapes are objects you can select, move, scale and delete, and they export to PNG and PDF.
@@ -362,6 +362,6 @@ Check the first automatic release on all three systems, then plugin CPU limits, 
 - The built-in page templates are free template packs by Flexcil (lined, grid, legal pad, October / September / Chuseok / Mid-Autumn themes, planners) and other free template creators (notebook papers, composition book, brain-dump journal, anatomy diagrams, cherry blossom, graph papers). The artwork, including the small Flexcil footers, belongs to its authors. If you publish the app, check that each pack's terms allow redistribution, and remove or replace any you are not sure about (delete its entry from `src/templates/pack.ts` and its module in `src/templates/art/`).
 - Sketch shapes: [Rough.js](https://roughjs.com) (MIT licence, by Preet Shihn).
 - Fonts: Annie Use Your Telescope and Sue Ellen Francisco by Kimberly Geswein (SIL Open Font License 1.1) and Just Another Hand (Apache License 2.0); the licence texts are in `src/fonts/licenses/`.
-- Brushes: the app ships with no built-in brushes. Any brush files you add yourself with "+ Add brushes" are read only on your computer and stored in your vault.
+- Pen styles: each stroke stores its style id and its real width (size x style scale), so old strokes and the Fine pen draw exactly as before. Old brush stamps from earlier versions are dropped when the note is next saved.
 - Ink smoothing: [perfect-freehand](https://github.com/steveruizok/perfect-freehand). PDF reading: PDF.js. PDF writing: pdf-lib. Zip: fflate.
 - The toolbar icons and the app icon were drawn for this project.

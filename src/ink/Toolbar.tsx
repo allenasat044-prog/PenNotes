@@ -5,16 +5,16 @@ import { getPrefs, keyLabel } from "../prefs";
 import type { ShapeFill, ShapeKind } from "../vault/types";
 import { SHAPES, ROUGHNESS } from "./sketch";
 import { allFonts, subscribeFonts } from "../fonts/registry";
-import { brushInfo, tipUrl } from "../brushes/registry";
-export type ToolName = "pen" | "highlighter" | "eraser" | "lasso" | "text" | "listen" | "stamp" | "shape" | (string & {}); // plugin tools are "<plugin>:<tool>"
+import { PEN_STYLES, stylePreview } from "./penStyles";
+export type ToolName = "pen" | "highlighter" | "eraser" | "lasso" | "text" | "listen" | "shape" | (string & {}); // plugin tools are "<plugin>:<tool>"
 export interface Settings {
   tool: ToolName; penColor: string; penWidth: number; hlColor: string; hlWidth: number;
   eraserMode: "stroke" | "pixel"; eraserSize: number; snap: boolean; textSize: number; textColor: string;
   textFont: string;                      // font id from the library ("" = normal font)
-  brush: string;                         // brush id for the stamp tool ("" = none chosen yet)
+  penStyle: string;                      // pen style for the pen tool ("" = fine pen; see penStyles.ts)
   shape: ShapeKind; shapeFill: ShapeFill; shapeRough: number; // the sketch shape tool (Rough.js)
 }
-export const DEFAULTS: Settings = { tool: "pen", penColor: "#17202b", penWidth: 4, hlColor: "#ffd43b", hlWidth: 22, eraserMode: "pixel", eraserSize: 14, snap: true, textSize: 22, textColor: "#17202b", textFont: "", brush: "", shape: "rect", shapeFill: "none", shapeRough: 1.2 };
+export const DEFAULTS: Settings = { tool: "pen", penColor: "#17202b", penWidth: 4, hlColor: "#ffd43b", hlWidth: 22, eraserMode: "pixel", eraserSize: 14, snap: true, textSize: 22, textColor: "#17202b", textFont: "", penStyle: "", shape: "rect", shapeFill: "none", shapeRough: 1.2 };
 export const loadSettings = (): Settings => {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem("pen.settings") || "{}"), tool: "pen" }; } catch { return DEFAULTS; }
 };
@@ -34,7 +34,7 @@ const PEN_W = [2, 4, 8], HL_W = [14, 22, 34], ER_SIZES = [8, 14, 28], TEXT_SIZES
 const TOOLS: { id: ToolName; label: string; key: string }[] = [
   { id: "pen", label: "Pen", key: "P" }, { id: "highlighter", label: "Highlighter", key: "H" },
   { id: "eraser", label: "Eraser", key: "E" }, { id: "lasso", label: "Select", key: "L" }, { id: "text", label: "Text", key: "T" }, { id: "listen", label: "Listen", key: "A" },
-  { id: "stamp", label: "Brush stamp", key: "" }, { id: "shape", label: "Shapes", key: "" },
+  { id: "shape", label: "Shapes", key: "" },
 ];
 
 interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void; dark: boolean; focus: { on: boolean; toggle: () => void };
@@ -44,7 +44,7 @@ interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: b
   plugin?: { tools: { id: string; label: string; pluginName: string }[]; buttons: { plugin: string; id: string; label: string; title?: string; pluginName: string }[]; hasCommands: boolean; onButton: (plugin: string, id: string) => void; onCommands: () => void } }
 
 /** Tools in the order of the pill (like Notability): text, select, insert, pen, highlighter, eraser. */
-const PILL: (ToolName | "@insert" | "@library")[] = ["text", "lasso", "@library", "@insert", "pen", "highlighter", "eraser", "stamp", "shape"];
+const PILL: (ToolName | "@insert" | "@library")[] = ["text", "lasso", "@library", "@insert", "pen", "highlighter", "eraser", "shape"];
 const LABEL: Record<string, string> = Object.fromEntries(TOOLS.map((t) => [t.id, t.label]));
 
 export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, onExport, dark, focus, rec, lib, onFont, tpl, plugin }: Props) {
@@ -78,7 +78,7 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
           {PILL.map((id) => id === "@insert"
             ? <button key={id} className="ico" aria-label="Insert" title="Insert…: add an image or a PDF (or paste / drag one in)" onClick={onImage}><Icon name="insert" /></button>
             : id === "@library"
-              ? <button key={id} className="ico" aria-label="Library" title="Library: brushes, fonts and templates (and add your own)" onClick={lib.open}><Icon name="plus" /></button>
+              ? <button key={id} className="ico" aria-label="Library" title="Library: fonts and templates (and add your own)" onClick={lib.open}><Icon name="plus" /></button>
               : tool(id))}
           {plugin?.tools.map((t) => (
             <button key={t.id} className={isLaser(t.id) ? "ico" : undefined} aria-label={t.label} aria-pressed={s.tool === t.id} title={`${t.label} (plugin: ${t.pluginName})`} onClick={() => patch({ tool: t.id })}>{isLaser(t.id) ? <Icon name="laser" /> : t.label}</button>
@@ -93,6 +93,15 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
         <div className="nb-sub">
           {drawing && (
             <>
+              {!hl && (
+                <div className="seg pens" role="group" aria-label="Pen style">
+                  {PEN_STYLES.map((p) => (
+                    <button key={p.id || "fine"} className="pst" aria-label={p.label} aria-pressed={s.penStyle === p.id} title={`${p.label}: ${p.hint}`} onClick={() => patch({ penStyle: p.id })}>
+                      <svg viewBox="0 0 72 24" width="54" height="18" aria-hidden><path d={stylePreview(p.id)} fill="currentColor" /></svg>
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="seg">
                 {colors.map((c) => (
                   <button key={c} className="sw" style={{ background: c }} aria-label={`Color ${c}`} aria-pressed={color === c} onClick={() => patch(hl ? { hlColor: c } : { penColor: c })} />
@@ -121,15 +130,6 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
                   </button>
                 ))}
               </div>
-            </>
-          )}
-          {s.tool === "stamp" && (
-            <>
-              <button className="chip-btn" onClick={lib.open} title="Open the brush library">{s.brush && brushInfo(s.brush) ? <><BrushThumb id={s.brush} /><span>{brushInfo(s.brush)!.name}</span></> : <span>Choose a brush…</span>}</button>
-              <div className="seg">
-                {pal.map((c) => (<button key={c} className="sw" style={{ background: c }} aria-label={`Color ${c}`} aria-pressed={s.penColor === c} onClick={() => patch({ penColor: c })} />))}
-              </div>
-              <span className="hint">Tap to stamp, or drag to set the size</span>
             </>
           )}
           {s.tool === "shape" && (
@@ -192,11 +192,4 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
       </div>
     </div>
   );
-}
-
-/** A small picture of a brush (for the toolbar). */
-function BrushThumb({ id }: { id: string }) {
-  const [u, setU] = useState<string | null>(null);
-  useEffect(() => { let dead = false; void tipUrl(id).then((x) => { if (!dead) setU(x); }); return () => { dead = true; }; }, [id]);
-  return u ? <img className="brush-thumb" src={u} alt="" draggable={false} /> : <i className="brush-thumb" />;
 }
