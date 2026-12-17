@@ -24,17 +24,41 @@ Handwriting, highlighter, typed text and drawings on a yellow legal-pad page (da
 
 ![A note on the yellow legal pad template with handwriting, highlighter, typed text and drawings](docs/images/screen-note-legal-pad.png)
 
-Full-screen writing: the sidebar and title bar are hidden so the page fills the window (the expand button in the toolbar, or the F key):
+Pen styles: Fine pen, Fountain pen, Brush pen, Marker, Calligraphy and Pencil. Press harder for a thicker line, lift for a thinner one. Snap shapes turns a held stroke into a clean line or circle:
 
-![Full-screen writing mode on a white lined page with a blue highlighter](docs/images/screen-fullscreen-writing.png)
+![The pen tool with the six pen styles above the colours, on a grid page with hand-drawn shapes](docs/images/screen-pen-styles.png)
 
-The template picker (Template… in the toolbar, or when you press New note): lined, grid, legal pad and the October themes, or the blank unlimited canvas:
+A note that mixes pens, fonts and drawings (the red speech bubble and the blue speaker are drawn with the Marker and Pencil styles):
 
-![The page template picker with grid, legal pad and October theme pages](docs/images/screen-template-picker.png)
+![A grid note with stars, handwritten fonts, a speech bubble and a speaker icon drawn with different pens](docs/images/screen-pen-note.png)
 
-A finite page: you can only write on the page, here the "Haunted house" October template with the highlighter selected:
+Sketch shapes: rectangle, ellipse, line, arrow, diamond, triangle and star, with No fill / Hatch / Cross / Solid and Neat / Sketchy / Messy looks, here on a dark anatomy template:
 
-![The Haunted house template page with the toolbar above it](docs/images/screen-template-haunted-house.png)
+![The shapes tool options above a dark page with an anatomy of the heart diagram](docs/images/screen-shapes-tool.png)
+
+Shapes look hand-drawn and can be selected, moved and scaled:
+
+![Hand-drawn rectangles and stars, one star selected with a dashed box and corner handles](docs/images/screen-sketch-shapes.png)
+
+Text boxes with a handwriting font (the font list is in the toolbar, or open the Library):
+
+![The text tool with the Sue Ellen Francisco font picked and a text box being edited](docs/images/screen-text-fonts.png)
+
+The Library: fonts (and templates) in one place, with "+ Add font..." for your own .ttf, .otf or .woff files:
+
+![The Library dialog on the Fonts tab listing Normal font, Just Another Hand, Annie Use Your Telescope and Sue Ellen Francisco](docs/images/screen-library-fonts.png)
+
+Export a note as a PNG (whole note or what is on screen) or as a PDF on the page template:
+
+![The Export this note as dialog with PNG and PDF choices](docs/images/screen-export.png)
+
+The Gallery shows your folders and their notes:
+
+![The Gallery page with two folders, one empty and one with two notes](docs/images/screen-gallery.png)
+
+Plugins add pen tools, toolbar buttons, commands and export formats; nothing runs until you turn it on:
+
+![The Plugins page listing Laser pointer, Straight line tool and SVG export, all off](docs/images/screen-plugins.png)
 
 ## Features
 - **Ink:** pressure-sensitive pen and highlighter (perfect-freehand), eraser (part of stroke / whole stroke), hold-still-to-snap to a line or circle, palm rejection (fingers pan and pinch-zoom, pen and mouse draw), undo and redo.
