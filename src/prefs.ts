@@ -7,6 +7,10 @@ export interface Prefs {
   theme: Theme;
   fingerDraws: boolean;            // one finger writes with the Pen / Highlighter (two fingers still pan and zoom)
   pressureCurve: Curve;
+  pressureMax: number;             // the hardest pressure this pen really reports (0.3..1); calibrated on the pen test pad
+  stabilizer: number;              // hand-shake smoothing 0 (off) .. 0.9
+  predictInk: boolean;             // draw the line a few samples ahead of the pen while writing (less lag)
+  tiltShading: boolean;            // the pencil writes wider when the pen is held flat
   palmMs: number;                  // fingers are ignored this long after the pen was near (0 = off)
   holdMs: number;                  // hold still this long at the end of a stroke to snap it
   defaultTemplate: string;         // "ask" = pick for each new note, "" = blank canvas, otherwise a template id
@@ -18,8 +22,9 @@ export const KEY_ACTIONS: { id: KeyAction; label: string }[] = [
   { id: "text", label: "Text" }, { id: "listen", label: "Listen" }, { id: "focus", label: "Full-screen writing" },
 ];
 export const DEFAULT_KEYS: Record<KeyAction, string> = { pen: "KeyP", highlighter: "KeyH", eraser: "KeyE", lasso: "KeyL", text: "KeyT", listen: "KeyA", focus: "KeyF" };
-export const DEFAULT_PREFS: Prefs = { theme: "dark", fingerDraws: false, pressureCurve: "normal", palmMs: 600, holdMs: 600, defaultTemplate: "ask", autoUpdateCheck: true, keys: DEFAULT_KEYS };
+export const DEFAULT_PREFS: Prefs = { theme: "dark", fingerDraws: false, pressureCurve: "normal", pressureMax: 1, stabilizer: 0, predictInk: true, tiltShading: true, palmMs: 600, holdMs: 600, defaultTemplate: "ask", autoUpdateCheck: true, keys: DEFAULT_KEYS };
 export const PALM_CHOICES = [{ v: 0, l: "Off" }, { v: 300, l: "Short" }, { v: 600, l: "Normal" }, { v: 1000, l: "Long" }];
+export const STABILIZER_CHOICES = [{ v: 0, l: "Off" }, { v: 0.3, l: "Low" }, { v: 0.6, l: "Medium" }, { v: 0.9, l: "High" }];
 export const HOLD_CHOICES = [{ v: 400, l: "Quick" }, { v: 600, l: "Normal" }, { v: 900, l: "Slow" }];
 const KEY_OK = /^(Key[A-Z]|Digit[0-9])$/;
 
@@ -41,6 +46,10 @@ export function normalizePrefs(raw: unknown, knownTemplate: (id: string) => bool
     theme: pick(r.theme, ["system", "light", "dark"] as Theme[], d.theme),
     fingerDraws: r.fingerDraws === true,
     pressureCurve: pick(r.pressureCurve, ["soft", "normal", "firm"] as Curve[], d.pressureCurve),
+    pressureMax: typeof r.pressureMax === "number" && isFinite(r.pressureMax) ? Math.round(Math.min(1, Math.max(0.3, r.pressureMax)) * 100) / 100 : d.pressureMax,
+    stabilizer: pick(r.stabilizer, STABILIZER_CHOICES.map((c) => c.v), d.stabilizer),
+    predictInk: r.predictInk !== false,
+    tiltShading: r.tiltShading !== false,
     palmMs: pick(r.palmMs, PALM_CHOICES.map((c) => c.v), d.palmMs),
     holdMs: pick(r.holdMs, HOLD_CHOICES.map((c) => c.v), d.holdMs),
     defaultTemplate: dt === "ask" || dt === "" || (typeof dt === "string" && knownTemplate(dt)) ? (dt as string) : d.defaultTemplate,

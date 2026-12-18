@@ -25,12 +25,13 @@ import Icon from "../ui/icons";
 import LibraryDialog, { type LibraryTab } from "../ui/LibraryDialog";
 import { styledWidth } from "./penStyles";
 import { ensureFonts, familyFor, subscribeFonts } from "../fonts/registry";
-import type { ShapeItem } from "../vault/types";
+import type { ShapeItem, StrokePoint } from "../vault/types";
 import { THUMB_W } from "../vault/thumbs";
 import { recognize } from "./shapes";
 import Toolbar, { fitPalette, loadSettings, saveSettings, type Settings, type ToolName } from "./Toolbar";
 import { registerEditor, registerPreFlush } from "../flushRegistry";
-import { applyPressure, getPrefs, isDarkTheme, KEY_ACTIONS } from "../prefs";
+import { getPrefs, isDarkTheme, KEY_ACTIONS } from "../prefs";
+import { StrokeInput, tiltFactor } from "./penInput";
 
 /** What Copy / Cut put aside (shared by all notes, so you can paste into another note). */
 let clipboard: { id: string; strokes: Stroke[]; items: Item[]; n: number } | null = null;
@@ -110,7 +111,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const S = useRef(settings); S.current = settings;
   // pointer state
   const place = useRef<{ id: number; start: Pt; cur: Pt; seed: number; rect?: Rect } | null>(null); // dragging out a sketch shape
-  const cur = useRef<{ id: number; stroke: Stroke; start: number; snapped?: boolean; rect?: Rect; finger?: boolean } | null>(null);
+  const cur = useRef<{ id: number; stroke: Stroke; start: number; input: StrokeInput; pred: StrokePoint[]; snapped?: boolean; rect?: Rect; finger?: boolean } | null>(null);
   const erase = useRef<{ id: number; last: Pt; r: number; mode: "stroke" | "pixel"; removed: Stroke[]; added: Set<Stroke> } | null>(null);
   const lasso = useRef<{ id: number; pts: Pt[] } | null>(null);
   const drag = useRef<Drag | null>(null);
@@ -167,7 +168,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     const ctx = liveCtx(), dpr = size.current.dpr, z = cam.current.zoom;
     clear(ctx);
     applyCamera(ctx, cam.current, dpr);
-    if (cur.current) paintStroke(ctx, cur.current.stroke, false);
+    if (cur.current) paintStroke(ctx, cur.current.pred.length ? { ...cur.current.stroke, points: [...cur.current.stroke.points, ...cur.current.pred] } : cur.current.stroke, false); // pred: a few samples ahead of the pen, drawn but never saved
     const pl = place.current;
     if (pl) { const d = placeDraft(pl); if (d) { ctx.save(); ctx.globalAlpha = 0.85; paintItem(ctx, d, layer()); ctx.restore(); } }
     const L = lasso.current;
@@ -610,11 +611,17 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const addPoints = (e: React.PointerEvent) => {
     const d = cur.current!;
     if (d.snapped) return;
-    const pen = e.nativeEvent.pointerType === "pen";
+    const pen = e.nativeEvent.pointerType === "pen", pf = getPrefs(), c = cam.current;
+    const fit = (wx: number, wy: number): [number, number] => (d.rect ? clampTo(d.rect, wx, wy) : [wx, wy]); // on a template the pen stays on its page
     for (const ev of events(e)) {
-      const w0 = worldOf(ev), pr = pen ? applyPressure(ev.pressure > 0 ? ev.pressure : 0.5, getPrefs().pressureCurve) : 0.5;
-      const [wx, wy] = d.rect ? clampTo(d.rect, w0.x, w0.y) : [w0.x, w0.y]; // on a template the pen stays on its page
+      const l = local(ev), [sx, sy, pr] = d.input.add(l.x, l.y, ev.pressure, ev.timeStamp); // calibrated + smoothed pressure, stabilized position
+      const w0 = toWorld(c, sx, sy), [wx, wy] = fit(w0.x, w0.y);
       d.stroke.points.push([r2(wx), r2(wy), Math.round(pr * 1000) / 1000, Math.max(0, Math.round(ev.timeStamp - d.start))]);
+    }
+    d.pred = [];
+    if (pen && pf.predictInk && pf.stabilizer === 0) { // the browser's guess of where the pen goes next: shown, never saved
+      const last = d.stroke.points[d.stroke.points.length - 1];
+      for (const ev of (e.nativeEvent.getPredictedEvents?.() ?? []).slice(0, 3)) { const w = worldOf(ev), [wx, wy] = fit(w.x, w.y); d.pred.push([r2(wx), r2(wy), last[2], last[3]]); }
     }
   };
   // hold-to-snap: if the pointer rests (<5px) for HOLD_MS, try to turn the stroke into a line/circle
@@ -712,9 +719,12 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     const su = SU.current; let rect: Rect | undefined;
     if (su) { const pi = pageAt(su, w.x, w.y); if (pi < 0) return; rect = pageRect(pi, su.h); } // the desk around the pages can't be written on
     const hl = tool === "highlighter", st = S.current;
+    const pf = getPrefs();
+    const tilt = !hl && t === "pen" && st.penStyle === "pencil" && pf.tiltShading ? tiltFactor(e.nativeEvent.tiltX, e.nativeEvent.tiltY) : 0; // pencil held flat = wide shading
     cur.current = {
-      id: e.pointerId, start: e.nativeEvent.timeStamp, rect, finger: t === "touch",
-      stroke: { id: crypto.randomUUID(), tool: hl ? "highlighter" : "pen", color: hl ? st.hlColor : st.penColor, width: hl ? st.hlWidth : styledWidth(st.penStyle, st.penWidth), t0: Date.now(), simulatePressure: t !== "pen", ...(!hl && st.penStyle ? { style: st.penStyle } : {}), points: [] },
+      id: e.pointerId, start: e.nativeEvent.timeStamp, rect, finger: t === "touch", pred: [],
+      input: new StrokeInput({ pen: t === "pen", curve: pf.pressureCurve, max: pf.pressureMax, stabilizer: pf.stabilizer }),
+      stroke: { id: crypto.randomUUID(), tool: hl ? "highlighter" : "pen", color: hl ? st.hlColor : st.penColor, width: hl ? st.hlWidth : Math.round(styledWidth(st.penStyle, st.penWidth) * (1 + 2.2 * tilt) * 100) / 100, t0: Date.now(), simulatePressure: t !== "pen", ...(!hl && st.penStyle ? { style: st.penStyle } : {}), points: [] },
     };
     addPoints(e); armHold(e); scheduleLive();
   };
@@ -789,7 +799,12 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
       return;
     }
     if (cur.current?.id === id) {
-      const { stroke } = cur.current;
+      const { stroke, input, rect: pr, snapped } = cur.current;
+      const fin = snapped ? null : input.finish(); // the stabilizer lags a little: end the line where the pen really lifted
+      if (fin && stroke.points.length) {
+        const w = toWorld(cam.current, fin.x, fin.y), [wx, wy] = pr ? clampTo(pr, w.x, w.y) : [w.x, w.y], lp = stroke.points[stroke.points.length - 1];
+        if (Math.hypot(lp[0] - wx, lp[1] - wy) > 0.3) stroke.points.push([r2(wx), r2(wy), lp[2], lp[3] + 1]);
+      }
       cur.current = null; clearHold();
       if (stroke.points.length) commit({ removed: [], added: [stroke] }); // repaints base synchronously
       clear(liveCtx());

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { DEFAULT_KEYS, HOLD_CHOICES, KEY_ACTIONS, PALM_CHOICES, getPrefs, keyLabel, rebind, resetPrefs, setPrefs, subscribePrefs, type Curve, type KeyAction, type Theme } from "../prefs";
+import { DEFAULT_KEYS, HOLD_CHOICES, KEY_ACTIONS, PALM_CHOICES, STABILIZER_CHOICES, getPrefs, keyLabel, rebind, resetPrefs, setPrefs, subscribePrefs, type Curve, type KeyAction, type Theme } from "../prefs";
 import { allTemplates, groupNames, subscribeTemplates } from "../templates/catalog";
 import UpdateSection from "./UpdateSection";
+import { PenPad } from "./PenPad";
 import TemplatesSection from "./TemplatesSection";
 import type { UpdateInfo } from "../update";
 
@@ -46,6 +47,14 @@ export default function SettingsView({ confirm, ask, checkNow = 0, onUpdateInfo 
         <h3 id="s-pen">Pen and touch</h3>
         <div className="set-row"><div className="lbl">Pressure feel<small>Soft: a light touch already writes thick. Firm: you press harder for thick lines. Pen only.</small></div>
           <Seg<Curve> label="Pressure feel" value={p.pressureCurve} onChange={(pressureCurve) => setPrefs({ pressureCurve })} options={[{ v: "soft", l: "Soft" }, { v: "normal", l: "Normal" }, { v: "firm", l: "Firm" }]} /></div>
+        <div className="set-row col"><div className="lbl">Pen test pad<small>Scribble here, pressing lightly and then as hard as you can. “Use as my hardest press” teaches the app your pen's real maximum, so one firm press gives the thickest line.</small></div>
+          <PenPad p={p} /></div>
+        <div className="set-row"><div className="lbl">Stabilizer<small>Smooths hand shake while keeping fast strokes responsive. Higher = smoother but a little slower to follow the pen.</small></div>
+          <Seg<number> label="Stabilizer" value={p.stabilizer} onChange={(stabilizer) => setPrefs({ stabilizer })} options={STABILIZER_CHOICES} /></div>
+        <div className="set-row"><div className="lbl">Less lag<small>Draws the line a few samples ahead of the pen while you write (only with the stabilizer off). Pen only.</small></div>
+          <Seg<string> label="Less lag" value={p.predictInk ? "on" : "off"} onChange={(v) => setPrefs({ predictInk: v === "on" })} options={[{ v: "off", l: "Off" }, { v: "on", l: "On" }]} /></div>
+        <div className="set-row"><div className="lbl">Pencil tilt shading<small>The Pencil writes wider when you hold the pen flat, like shading with the side of a pencil. Needs a pen that reports tilt.</small></div>
+          <Seg<string> label="Pencil tilt shading" value={p.tiltShading ? "on" : "off"} onChange={(v) => setPrefs({ tiltShading: v === "on" })} options={[{ v: "off", l: "Off" }, { v: "on", l: "On" }]} /></div>
         <div className="set-row"><div className="lbl">Finger writes<small>One finger writes with the Pen or Highlighter; two fingers still move and zoom the page. Off: fingers only move and zoom.</small></div>
           <Seg<string> label="Finger writes" value={p.fingerDraws ? "on" : "off"} onChange={(v) => setPrefs({ fingerDraws: v === "on" })} options={[{ v: "off", l: "Off" }, { v: "on", l: "On" }]} /></div>
         <div className="set-row"><div className="lbl">Palm rejection<small>How long touch is ignored after the pen was near the screen.</small></div>

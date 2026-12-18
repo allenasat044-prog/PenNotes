@@ -77,11 +77,13 @@ Plugins add pen tools, toolbar buttons, commands and export formats; nothing run
 - **Updates inside the app:** Settings > About and updates (or Help > Check for Updates…) looks for a newer release, downloads the installer for your system, checks its SHA-256 and opens it. A button in the sidebar tells you when an update exists.
 - **Library (the "+" in the tool pill):** fonts and templates in one place, each with a "+ Add" button for your own.
   - **Pen styles:** pick one in the row above the colours when the Pen is selected: Fine pen, Fountain pen, Brush pen, Marker, Calligraphy (flat nib) and Pencil (grainy). Press harder for a thicker line and lift for a thinner one; the ends taper. Mouse and finger get speed-based pressure instead. The style is saved with each stroke and exports to PNG and PDF (pencil grain is on screen and PNG only; the PDF gets a flat soft ink).
+  - **Pen response (Settings, "Pen and touch"):** the **pen test pad** shows what your tablet sends (pen or mouse, pressure, tilt) and draws dots that follow the pressure exactly like a stroke does. Press as hard as you can and click "Use as my hardest press": the app then treats that as full pressure, so a pen that never reports 1.0 still writes its thickest line. Pressure noise from the driver is smoothed and a 0 reading at the start of a stroke is ignored. **Stabilizer** (Off / Low / Medium / High) damps hand shake with a One Euro filter: strong smoothing while you move slowly, almost none while you move fast. **Less lag** draws the line a few samples ahead of the pen (never saved). **Pencil tilt shading**: the Pencil writes wider when you hold the pen flat (needs a pen that reports tilt).
+  - **XP-Pen:** install the XP-Pen driver, and check that its own test pad shows pressure. If the pen test pad says "the app sees a mouse", the driver is not sending pen data to the app.
   - **Fonts:** three built-in handwriting fonts (Just Another Hand, Annie Use Your Telescope, Sue Ellen Francisco) plus your own .ttf / .otf / .woff / .woff2 files, per text box.
   - **Templates:** pick one for the open note or add your own.
 - **Sketch shapes (Rough.js):** the Shapes tool draws rectangles, ellipses, lines, arrows, diamonds, triangles and stars with a hand-drawn look (Neat, Sketchy or Messy; no fill, hatch, cross-hatch or solid). Shapes are objects you can select, move, scale and delete, and they export to PNG and PDF.
 - **Full-screen writing:** one button (or the F key) hides the sidebar and title bar so the page fills the window.
-- **Settings page:** light / dark / system theme, pressure feel (soft / normal / firm), finger writes on or off, palm-rejection time, hold-to-snap time, the page used for new notes, and your own keyboard shortcuts.
+- **Settings page:** light / dark / system theme, pressure feel (soft / normal / firm), a pen test pad with pressure calibration, stabilizer, less lag, pencil tilt shading, finger writes on or off, palm-rejection time, hold-to-snap time, the page used for new notes, and your own keyboard shortcuts.
 
 ## Install the app (macOS, Windows, Linux)
 Every update of the project is built automatically and published on the **Releases** page: https://github.com/allenasat044-prog/PenNotes/releases/latest
@@ -365,7 +367,7 @@ These are honest estimates, not measurements.
 
 ### Missing or weak, most important first
 1. **Real-device testing still open:** microphone and macOS permission prompt, Finder drag-and-drop, native Save/Open dialogs, restoring a backup on a second computer, a built installer.
-2. **More settings:** default pen colour and width, tilt, double-tap and scribble gestures, a drawn pressure-curve editor, remappable non-letter shortcuts.
+2. **More settings:** default pen colour and width, double-tap and scribble gestures, a drawn pressure-curve editor, remappable non-letter shortcuts.
 3. **Release:** code signing and notarisation (macOS and Windows), auto-update, a content-security policy for the main window, minifying `electron/*.cjs`. The Windows and macOS installers are built by the workflow but nobody has run them yet.
 4. **Plugins:** no CPU limit (a plugin stuck in an endless loop can freeze the app), no plugin settings screen, no shortcuts for plugin tools, no access to items/PDF/audio.
 5. **Templates:** one template per note (no per-page template), no A5/Letter or landscape, no recolouring of old ink when switching light/dark paper, no template pictures in the library.

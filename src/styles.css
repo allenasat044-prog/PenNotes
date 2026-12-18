@@ -230,3 +230,10 @@ body.focus-mode .nb-main .note{height:100vh}
 
 /* ---- pen styles picker ---- */
 .seg.pens{gap:2px}.pst{padding:4px 7px;display:inline-flex;align-items:center}.pst svg{display:block;overflow:visible}
+
+/* ---- pen test pad (Settings) ---- */
+.set-row.col{flex-direction:column;align-items:stretch;gap:10px}
+.penpad{display:flex;flex-direction:column;gap:8px;width:100%}
+.penpad canvas{width:100%;height:170px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);touch-action:none;cursor:crosshair}
+.pp-read{font-size:13px;opacity:.85}
+.pp-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}.pp-row span{flex:1 1 220px;opacity:.85}
