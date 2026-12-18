@@ -181,11 +181,11 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
           <button className="ico" aria-haspopup="menu" aria-expanded={menu} aria-label="More" title="More" onClick={() => setMenu((m) => !m)}><Icon name="more" /></button>
           {menu && (
             <div className="nb-menu-pop" role="menu">
-              <button role="menuitem" onClick={pick(focus.toggle)}>{focus.on ? "Show sidebar" : "Hide sidebar"}</button>
-              {tpl.pages > 0 && <button role="menuitem" disabled={tpl.pages >= MAX_PAGES} onClick={pick(tpl.onAdd)}>Add page</button>}
-              {tpl.canRemove && <button role="menuitem" onClick={pick(tpl.onRemove)}>Remove last page</button>}
-              {plugin?.buttons.map((b) => <button role="menuitem" key={b.plugin + b.id} title={b.title ?? `${b.label} (plugin: ${b.pluginName})`} onClick={pick(() => plugin.onButton(b.plugin, b.id))}>{b.label}</button>)}
-              {plugin?.hasCommands && <button role="menuitem" onClick={pick(plugin.onCommands)}>Commands…</button>}
+              <button role="menuitem" onClick={pick(focus.toggle)}><Icon name="sidebar" size={18} />{focus.on ? "Show sidebar" : "Hide sidebar"}</button>
+              {tpl.pages > 0 && <button role="menuitem" disabled={tpl.pages >= MAX_PAGES} onClick={pick(tpl.onAdd)}><Icon name="pageAdd" size={18} />Add page</button>}
+              {tpl.canRemove && <button role="menuitem" onClick={pick(tpl.onRemove)}><Icon name="pageRemove" size={18} />Remove last page</button>}
+              {plugin?.buttons.map((b) => <button role="menuitem" key={b.plugin + b.id} title={b.title ?? `${b.label} (plugin: ${b.pluginName})`} onClick={pick(() => plugin.onButton(b.plugin, b.id))}><Icon name="plus" size={18} />{b.label}</button>)}
+              {plugin?.hasCommands && <button role="menuitem" onClick={pick(plugin.onCommands)}><Icon name="gear" size={18} />Commands…</button>}
             </div>
           )}
         </div>

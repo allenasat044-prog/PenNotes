@@ -12,6 +12,7 @@ import { search } from "./vault/search";
 import type { TreeNode } from "./vault/types";
 import NoteView from "./NoteView";
 import { useDialogs } from "./ui/Dialogs";
+import { usePopupMenu, type MenuItem } from "./ui/PopupMenu";
 import { DEFAULT_TEMPLATE, allTemplates, templateOf } from "./templates/catalog";
 import { PAGE_H } from "./templates/pages";
 import { setLibraryVault } from "./library";
@@ -84,7 +85,7 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"recent" | "name">("recent");
   const [active, setActive] = useState(0);
-  const dlg = useDialogs();
+  const dlg = useDialogs(), menu = usePopupMenu();
   const searchEl = useRef<HTMLInputElement>(null);
   const [plugins, setPlugins] = useState<PluginHost | null>(null);
   const pluginsRef = useRef<PluginHost | null>(null); pluginsRef.current = plugins;
@@ -336,20 +337,38 @@ export default function App() {
   const editTags = async (path: string, current: string[]) => { const v = await dlg.ask("Tags (comma-separated)", current.join(", "), "Save"); if (v !== null) lib?.setTags(path, v.split(",")); };
   const pickColor = async (path: string) => { const v = await dlg.choose("Folder color", COLORS, "Set color"); if (v !== null) lib?.setFolderColor(path, v || null); };
 
-  const noteMenu = async (n: { name: string; path: string }, meta?: NoteMeta) => {
-    const v = await dlg.choose(`“${n.name}”`, [{ value: "rename", label: "Rename" }, { value: "move", label: "Move to folder…" }, { value: "copy", label: "Copy to folder…" }, { value: "tags", label: "Tags…" }, { value: "del", label: "Delete" }], "Do it");
-    if (v === "rename") rename({ ...n, kind: "note" }); else if (v === "move") move(n); else if (v === "copy") copy(n, "note"); else if (v === "tags") editTags(n.path, meta?.tags ?? []); else if (v === "del") del(n, "note");
+  const noteMenu = async (n: { name: string; path: string }, meta?: NoteMeta, at?: { x: number; y: number }) => {
+    const items: MenuItem[] = [
+      { id: "rename", label: "Rename", icon: "rename" },
+      ...(meta ? [{ id: "fav", label: meta.favorite ? "Remove favorite" : "Favorite", icon: meta.favorite ? "starFill" : "star" } as MenuItem] : []),
+      { id: "copy", label: "Duplicate or copy to…", icon: "copy" },
+      { id: "move", label: "Move to…", icon: "move" },
+      { id: "tags", label: "Tags…", icon: "tag" },
+      { id: "del", label: "Delete", icon: "trash", danger: true, sepBefore: true },
+    ];
+    const v = await menu.show(items, at);
+    if (v === "rename") rename({ ...n, kind: "note" }); else if (v === "fav") lib?.toggleFavorite(n.path); else if (v === "move") move(n); else if (v === "copy") copy(n, "note"); else if (v === "tags") editTags(n.path, meta?.tags ?? []); else if (v === "del") del(n, "note");
   };
   const folderMenu = async (n: { name: string; path: string }) => {
-    const v = await dlg.choose(`“${n.name}”`, [{ value: "rename", label: "Rename" }, { value: "move", label: "Move…" }, { value: "copy", label: "Copy…" }, { value: "color", label: "Color…" }, { value: "del", label: "Delete" }], "Do it");
+    const v = await menu.show([
+      { id: "rename", label: "Rename", icon: "rename" },
+      { id: "move", label: "Move to…", icon: "move" },
+      { id: "copy", label: "Copy to…", icon: "copy" },
+      { id: "color", label: "Color…", icon: "palette" },
+      { id: "del", label: "Delete", icon: "trash", danger: true, sepBefore: true },
+    ]);
     if (v === "rename") rename({ ...n, kind: "folder" }); else if (v === "move") move(n); else if (v === "copy") copy(n, "folder"); else if (v === "color") pickColor(n.path); else if (v === "del") del(n, "folder");
   };
   const libMenu = async () => {
-    const v = await dlg.choose("Library", [{ value: "folder", label: "New folder" }, { value: "recent", label: "Sort: most recent first" }, { value: "name", label: "Sort: by name" }], "Do it");
+    const v = await menu.show([
+      { id: "folder", label: "New folder", icon: "folderPlus" },
+      { id: "recent", label: "Sort by most recent", icon: "sort", checked: sort === "recent", sepBefore: true },
+      { id: "name", label: "Sort by name", icon: "sort", checked: sort === "name" },
+    ]);
     if (v === "folder") newFolder(); else if (v === "recent" || v === "name") setSort(v);
   };
   const noteRow = (n: { name: string; path: string }, meta?: NoteMeta) => (
-    <li key={n.path} className={`nrow${open?.path === n.path ? " on" : ""}`}>
+    <li key={n.path} className={`nrow${open?.path === n.path ? " on" : ""}`} onContextMenu={(e) => { e.preventDefault(); void noteMenu(n, meta, { x: e.clientX, y: e.clientY }); }}>
       <button className="nrow-main" onClick={() => openNote(n.path)}>
         <NoteThumb fs={vault.fs} path={n.path} v={thumbV[n.path] ?? 0} />
         <span className="nrow-text">
@@ -496,7 +515,7 @@ export default function App() {
           <div className="nb-empty"><Icon name="notes" size={44} /><p>Select a note, or press <b>+ New</b> to start one.</p></div>
         )}
       </main>
-      {dlg.node}
+      {dlg.node}{menu.node}
     </div>
   );
 }
