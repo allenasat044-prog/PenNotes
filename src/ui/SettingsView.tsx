@@ -3,6 +3,7 @@ import { DEFAULT_KEYS, HOLD_CHOICES, KEY_ACTIONS, PALM_CHOICES, STABILIZER_CHOIC
 import { allTemplates, groupNames, subscribeTemplates } from "../templates/catalog";
 import UpdateSection from "./UpdateSection";
 import { PenPad } from "./PenPad";
+import { AiSettings } from "./AiSettings";
 import TemplatesSection from "./TemplatesSection";
 import type { UpdateInfo } from "../update";
 
@@ -43,6 +44,10 @@ export default function SettingsView({ confirm, ask, checkNow = 0, onUpdateInfo 
           <Seg<Theme> label="Theme" value={p.theme} onChange={(theme) => setPrefs({ theme })} options={[{ v: "system", l: "System" }, { v: "light", l: "Light" }, { v: "dark", l: "Dark" }]} /></div>
       </section>
 
+      <section aria-labelledby="s-ai">
+        <h3 id="s-ai">Smart Notes (AI)</h3>
+        <AiSettings />
+      </section>
       <section aria-labelledby="s-pen">
         <h3 id="s-pen">Pen and touch</h3>
         <div className="set-row"><div className="lbl">Pressure feel<small>Soft: a light touch already writes thick. Firm: you press harder for thick lines. Pen only.</small></div>
@@ -53,6 +58,8 @@ export default function SettingsView({ confirm, ask, checkNow = 0, onUpdateInfo 
           <Seg<number> label="Stabilizer" value={p.stabilizer} onChange={(stabilizer) => setPrefs({ stabilizer })} options={STABILIZER_CHOICES} /></div>
         <div className="set-row"><div className="lbl">Less lag<small>Draws the line a few samples ahead of the pen while you write (only with the stabilizer off). Pen only.</small></div>
           <Seg<string> label="Less lag" value={p.predictInk ? "on" : "off"} onChange={(v) => setPrefs({ predictInk: v === "on" })} options={[{ v: "off", l: "Off" }, { v: "on", l: "On" }]} /></div>
+        <div className="set-row"><div className="lbl">Scroll to add pages<small>On a page-template note, scrolling on past the last page (once it has writing on it) adds a new page.</small></div>
+          <Seg<string> label="Scroll to add pages" value={p.autoAddPage ? "on" : "off"} onChange={(v) => setPrefs({ autoAddPage: v === "on" })} options={[{ v: "off", l: "Off" }, { v: "on", l: "On" }]} /></div>
         <div className="set-row"><div className="lbl">Pencil tilt shading<small>The Pencil writes wider when you hold the pen flat, like shading with the side of a pencil. Needs a pen that reports tilt.</small></div>
           <Seg<string> label="Pencil tilt shading" value={p.tiltShading ? "on" : "off"} onChange={(v) => setPrefs({ tiltShading: v === "on" })} options={[{ v: "off", l: "Off" }, { v: "on", l: "On" }]} /></div>
         <div className="set-row"><div className="lbl">Finger writes<small>One finger writes with the Pen or Highlighter; two fingers still move and zoom the page. Off: fingers only move and zoom.</small></div>

@@ -15,6 +15,8 @@ export class StrokeIndex {
   private next = 0;
   get size() { return this.order.size; }
   has(s: Stroke) { return this.order.has(s); }
+  /** Every stroke, in paint order. */
+  strokes(): Stroke[] { return [...this.order.keys()]; }
 
   add(s: Stroke) {
     this.order.set(s, this.next++);

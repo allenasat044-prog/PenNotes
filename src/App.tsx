@@ -20,6 +20,7 @@ import SettingsView from "./ui/SettingsView";
 import FolderGallery from "./ui/FolderGallery";
 import NoteThumb from "./ui/NoteThumb";
 import { copyThumb, moveThumb, thumbPath } from "./vault/thumbs";
+import { aiPath, copyAi, moveAi } from "./ai/store";
 import Icon from "./ui/icons";
 import { getPrefs } from "./prefs";
 import { UPDATE_KEY, isNewer, shouldAutoCheck, type UpdateInfo } from "./update";
@@ -291,7 +292,7 @@ export default function App() {
     run(async () => {
       const under = notesUnder(n.path, n.kind === "note");
       const to = await vault.rename(n.path, v, n.kind);
-      for (const q of under) await moveThumb(vault.fs, q, to + q.slice(n.path.length)); // previews follow their notes
+      for (const q of under) { await moveThumb(vault.fs, q, to + q.slice(n.path.length)); await moveAi(vault.fs, q, to + q.slice(n.path.length)); } // previews and Smart Notes data follow their notes
       lib?.moved(n.path, to);
     });
   };
@@ -303,7 +304,7 @@ export default function App() {
     run(async () => {
       const under = notesUnder(n.path, n.path.endsWith(".note.json"));
       const to = await vault.moveTo(n.path, v);
-      for (const q of under) await moveThumb(vault.fs, q, to + q.slice(n.path.length));
+      for (const q of under) { await moveThumb(vault.fs, q, to + q.slice(n.path.length)); await moveAi(vault.fs, q, to + q.slice(n.path.length)); }
       lib?.moved(n.path, to); setNotice(`Moved “${n.name}” to ${v || "the top level"}.`);
     });
   };
@@ -317,6 +318,7 @@ export default function App() {
       const r = await vault.copyTo(n.path, v === "__here__" ? dirOf(n.path) : v);
       for (const [from, to] of r.pairs) {
         await copyThumb(vault.fs, from, to); // before the row appears, so it shows the preview at once
+        await copyAi(vault.fs, from, to);
         await lib?.refreshPath(to);
         const tags = lib?.notes.get(from)?.tags; if (tags?.length) lib?.setTags(to, tags);
       }
@@ -330,7 +332,7 @@ export default function App() {
     if (open && (open.path === n.path || open.path.startsWith(n.path + "/"))) { await flushAll(); setOpen(null); await new Promise((r) => setTimeout(r, 80)); } // close it first so it is not saved again
     run(async () => {
       await vault.remove(n.path); lib?.removed(n.path);
-      for (const p of kind === "folder" ? inside : [n.path]) await vault.fs.remove(thumbPath(p)).catch(() => {}); // its preview picture too
+      for (const p of kind === "folder" ? inside : [n.path]) { await vault.fs.remove(thumbPath(p)).catch(() => {}); await vault.fs.remove(aiPath(p)).catch(() => {}); } // its preview picture and Smart Notes data too
     });
   };
   const newFolder = async () => { const v = await dlg.ask("New folder", "New folder", "Create"); if (v) run(() => vault.createFolder(dir, v)); };

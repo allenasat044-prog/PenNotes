@@ -63,4 +63,5 @@ ok(Math.abs(tiltFactor(40, 40) - tiltFactor(0, 0)) > 0 && tiltFactor(40, 40) > t
   ok(bad.pressureMax === 1 && bad.stabilizer === DEFAULT_PREFS.stabilizer && bad.predictInk === true, "garbage values are cleaned up");
   ok(normalizePrefs({ pressureMax: -3 }).pressureMax === 0.3 && normalizePrefs({ pressureMax: "a" }).pressureMax === 1 && STABILIZER_CHOICES.some((c) => c.v === 0.3), "a too-low maximum is clamped to 0.3; non-numbers are ignored");
 }
+ok(normalizePrefs({}).autoAddPage === true && normalizePrefs({ autoAddPage: false }).autoAddPage === false && normalizePrefs({ autoAddPage: "no" }).autoAddPage === true, "scroll-to-add-page setting: on by default, can be switched off");
 console.log(fails ? `\n${fails} FAILED` : "\nALL PASSED"); process.exit(fails ? 1 : 0);

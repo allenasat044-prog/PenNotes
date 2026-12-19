@@ -40,6 +40,8 @@ const TOOLS: { id: ToolName; label: string; key: string }[] = [
 interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void; selCount: number; del: () => void; onImage: () => void; hasPdf: boolean; onExport: () => void; dark: boolean; focus: { on: boolean; toggle: () => void };
   rec: { recording: boolean; busy: boolean; toggle: () => void };
   lib: { open: () => void }; onFont: (id: string) => void;
+  smart: { on: boolean; toggle: () => void };                       // Smart Notes side panel
+  convert: { can: boolean; run: (kind: "text" | "math") => void };  // lasso: handwriting to text / math to LaTeX
   tpl: { pages: number; canRemove: boolean; onPick: () => void; onAdd: () => void; onRemove: () => void };
   plugin?: { tools: { id: string; label: string; pluginName: string }[]; buttons: { plugin: string; id: string; label: string; title?: string; pluginName: string }[]; hasCommands: boolean; onButton: (plugin: string, id: string) => void; onCommands: () => void } }
 
@@ -47,7 +49,7 @@ interface Props { s: Settings; patch: (p: Partial<Settings>) => void; canUndo: b
 const PILL: (ToolName | "@insert" | "@library")[] = ["text", "lasso", "@library", "@insert", "pen", "highlighter", "eraser", "shape"];
 const LABEL: Record<string, string> = Object.fromEntries(TOOLS.map((t) => [t.id, t.label]));
 
-export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, onExport, dark, focus, rec, lib, onFont, tpl, plugin }: Props) {
+export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCount, del, onImage, onExport, dark, focus, rec, lib, onFont, tpl, plugin, smart, convert }: Props) {
   const [, bump] = useState(0);
   useEffect(() => subscribeFonts(() => bump((n) => n + 1)), []);
   const hl = s.tool === "highlighter", drawing = s.tool === "pen" || hl;
@@ -171,11 +173,14 @@ export default function Toolbar({ s, patch, canUndo, canRedo, undo, redo, selCou
           )}
           {s.tool === "listen" && <span className="hint">Tap your writing to hear what was said when you wrote it</span>}
           {s.tool === "lasso" && <button className="ico" disabled={!selCount} onClick={del} aria-label="Delete selection" title="Delete the selection (Delete, Backspace or Cmd/Ctrl+X)"><Icon name="trash" />{selCount ? <span className="ico-count">{selCount}</span> : null}</button>}
+          {s.tool === "lasso" && <button className="ico" disabled={!convert.can} onClick={() => convert.run("text")} aria-label="Handwriting to text" title="Turn the selected handwriting into typed text (AI)"><Icon name="convertText" /></button>}
+          {s.tool === "lasso" && <button className="ico" disabled={!convert.can} onClick={() => convert.run("math")} aria-label="Math to LaTeX" title="Turn the selected handwritten maths into LaTeX (AI)"><Icon name="mathSigma" /></button>}
         </div>
       </div>
       <div className="nb-right">
         {tpl.pages > 0 && <button className="ico" onClick={tpl.onAdd} disabled={tpl.pages >= MAX_PAGES} aria-label="Add page" title="Add another page at the end"><Icon name="pageAdd" /></button>}
         <button className="ico" onClick={tpl.onPick} aria-label="Template" title="Template…: choose the page for this note (lined, grid, legal pad, your own) or go back to the unlimited canvas"><Icon name="template" /></button>
+        <button className={`ico${smart.on ? " on" : ""}`} aria-pressed={smart.on} onClick={smart.toggle} aria-label="Smart Notes" title="Smart Notes: summary, flashcards, quiz, chat with your notes, audio transcripts"><Icon name="sparkle" /></button>
         <button className="ico" onClick={onExport} aria-label="Export" title="Export…: save this note as a PNG image or a PDF"><Icon name="export" /></button>
         <div className="nb-menu" ref={menuEl}>
           <button className="ico" aria-haspopup="menu" aria-expanded={menu} aria-label="More" title="More" onClick={() => setMenu((m) => !m)}><Icon name="more" /></button>

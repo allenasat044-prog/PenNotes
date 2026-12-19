@@ -1,5 +1,6 @@
 import type { DirEntry } from "./vault/types";
 import type { UpdateInfo } from "./update";
+import type { ReqSpec } from "./ai/providers";
 export interface PenApi {
   vault: { get(): Promise<{ root: string; name: string }>; choose(): Promise<{ root: string; name: string } | null>; reveal(sub?: string): Promise<string> };
   fs: {
@@ -15,6 +16,8 @@ export interface PenApi {
     open(file: string): Promise<"opened" | "folder">; page(url: string): Promise<void>;
     onProgress(cb: (p: { received: number; total: number }) => void): () => void;
   };
+  /** Smart Notes: sends a request to the AI service from the main process. Streaming replies arrive through onChunk. */
+  ai: { fetch(id: string, spec: ReqSpec, stream: boolean): Promise<{ status: number; ok: boolean; text: string }>; abort(id: string): Promise<void>; onChunk(cb: (id: string, text: string) => void): () => void };
   clipboardWrite(text: string): Promise<void>;
   backup: {
     create(): Promise<{ path: string; files: number; skipped: number; bytes: number; size: number } | null>;

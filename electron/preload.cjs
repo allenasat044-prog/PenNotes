@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld("pen", {
   ensureMic: () => inv("mic:ensure"),
   update: { version: () => inv("update:version"), check: () => inv("update:check"), download: (asset, sumsUrl) => inv("update:download", asset, sumsUrl), open: (file) => inv("update:open", file), page: (url) => inv("update:page", url),
     onProgress: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on("update:progress", h); return () => ipcRenderer.removeListener("update:progress", h); } },
+  ai: { fetch: (id, spec, stream) => inv("ai:fetch", id, spec, stream), abort: (id) => inv("ai:abort", id),
+    onChunk: (cb) => { const h = (_e, id, text) => cb(id, text); ipcRenderer.on("ai:chunk", h); return () => ipcRenderer.removeListener("ai:chunk", h); } },
   clipboardWrite: (text) => inv("clip:write", text),
   backup: { create: () => inv("backup:create"), restore: () => inv("backup:restore"),
     onProgress: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on("backup:progress", h); return () => ipcRenderer.removeListener("backup:progress", h); } },

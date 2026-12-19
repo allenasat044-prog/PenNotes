@@ -42,7 +42,7 @@ export default function NoteView({ vault, path, title, onSaved, onThumb, choose,
       <span className={`nb-status status ${status}`} role="status" title={title}>{label[status]}</span>
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
-      {info && <InkCanvas initial={info.strokes} initialItems={info.items} recordings={info.recordings} audio={audio} onRec={(c) => sess.current?.recordMeta(c)} media={media} pdfs={pdfs} exportName={title} choose={choose} confirm={confirm} pickTemplate={pickTemplate} setup={info.setup} onSetup={(st) => sess.current?.setPageSetup(st)} plugins={plugins} onThumb={saveThumb} onNotice={setNotice} onError={setError} view={info.view} onOp={(op: Op) => sess.current?.record(op)} onView={(v: View) => sess.current?.setView(v)} />}
+      {info && <InkCanvas fs={vault.fs} notePath={path} initial={info.strokes} initialItems={info.items} recordings={info.recordings} audio={audio} onRec={(c) => sess.current?.recordMeta(c)} media={media} pdfs={pdfs} exportName={title} choose={choose} confirm={confirm} pickTemplate={pickTemplate} setup={info.setup} onSetup={(st) => sess.current?.setPageSetup(st)} plugins={plugins} onThumb={saveThumb} onNotice={setNotice} onError={setError} view={info.view} onOp={(op: Op) => sess.current?.record(op)} onView={(v: View) => sess.current?.setView(v)} />}
     </section>
   );
 }

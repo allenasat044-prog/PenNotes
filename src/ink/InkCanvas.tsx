@@ -32,6 +32,11 @@ import Toolbar, { fitPalette, loadSettings, saveSettings, type Settings, type To
 import { registerEditor, registerPreFlush } from "../flushRegistry";
 import { getPrefs, isDarkTheme, KEY_ACTIONS } from "../prefs";
 import { StrokeInput, tiltFactor } from "./penInput";
+import { OVER_GAP_MS, newOver, pushOver } from "../ai/overscroll";
+import { chatReady, getAi } from "../ai/config";
+import SmartPanel from "../ui/SmartPanel";
+import ConvertDialog, { type ConvertKind } from "../ui/ConvertDialog";
+import type { VaultAdapter } from "../vault/adapter";
 
 /** What Copy / Cut put aside (shared by all notes, so you can paste into another note). */
 let clipboard: { id: string; strokes: Stroke[]; items: Item[]; n: number } | null = null;
@@ -44,7 +49,7 @@ type Drag = { id: number; kind: "move" | "scale"; start: Pt; ax: number; ay: num
 
 /** Input model: pen & mouse use the active tool. Fingers pan (1) / pinch-zoom (2), ignored while a pen is near.
  *  Space+drag or middle mouse pans. Wheel pans; Ctrl/Cmd+wheel zooms. Pen eraser end = eraser. */
-export default function InkCanvas({ initial, initialItems, recordings, audio, media, pdfs, exportName, choose, confirm, pickTemplate, setup: initialSetup, onSetup, plugins, onThumb, view, onOp, onRec, onView, onError, onNotice }: { initial: Stroke[]; initialItems: Item[]; recordings: Recording[]; audio: AudioService; media: MediaStore; pdfs: PdfStore; exportName: string; choose: (title: string, options: { value: string; label: string }[], ok?: string) => Promise<string | null>; confirm: (title: string, body: string, ok?: string) => Promise<boolean>; pickTemplate: (title: string, current: string, ok?: string, blank?: boolean) => Promise<string | null>; setup: PageSetup | null; onSetup: (s: PageSetup | null) => void; plugins: PluginHost; onThumb?: (png: Uint8Array) => void; view?: View; onOp: (op: Op) => void; onRec: (c: { add?: Recording[]; remove?: string[] }) => void; onView: (v: View) => void; onError: (m: string) => void; onNotice: (m: string) => void }) {
+export default function InkCanvas({ initial, initialItems, recordings, audio, media, pdfs, exportName, choose, confirm, pickTemplate, setup: initialSetup, onSetup, plugins, onThumb, view, onOp, onRec, onView, onError, onNotice, fs, notePath }: { initial: Stroke[]; initialItems: Item[]; recordings: Recording[]; audio: AudioService; media: MediaStore; pdfs: PdfStore; exportName: string; choose: (title: string, options: { value: string; label: string }[], ok?: string) => Promise<string | null>; confirm: (title: string, body: string, ok?: string) => Promise<boolean>; pickTemplate: (title: string, current: string, ok?: string, blank?: boolean) => Promise<string | null>; setup: PageSetup | null; onSetup: (s: PageSetup | null) => void; plugins: PluginHost; onThumb?: (png: Uint8Array) => void; view?: View; onOp: (op: Op) => void; onRec: (c: { add?: Recording[]; remove?: string[] }) => void; onView: (v: View) => void; onError: (m: string) => void; onNotice: (m: string) => void; fs: VaultAdapter; notePath: string }) {
   const wrap = useRef<HTMLDivElement>(null);
   const baseEl = useRef<HTMLCanvasElement>(null);
   const liveEl = useRef<HTMLCanvasElement>(null);
@@ -119,6 +124,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const selRef = useRef<{ strokes: Stroke[]; items: Item[]; box: Rect } | null>(null);
   const splitOp = useRef<Op | null>(null); // strokes cut by the lasso, kept apart while selected; undone again if you drop the selection without doing anything
   const [selCount, setSelCount] = useState(0);
+  const [smartOpen, setSmartOpen] = useState(false), [conv, setConv] = useState<{ kind: ConvertKind; strokes: Stroke[]; box: Rect } | null>(null);
+  const over = useRef(newOver()), overTimer = useRef<number>(), [overPct, setOverPct] = useState(0);
   const hover = useRef<Pt | null>(null);
   const hold = useRef<{ ax: number; ay: number; timer: number } | null>(null);
   const touches = useRef(new Map<number, Pt>());
@@ -204,9 +211,10 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   };
 
   // ---------- camera ----------
-  const setCam = (x: number, y: number, zoom: number, persist = true) => {
-    const su = SU.current;
+  const setCam = (x: number, y: number, zoom: number, persist = true, pan = false) => {
+    const su = SU.current, wantY = y;
     if (su) { const c = clampCamera(x, y, zoom, su, size.current.w, size.current.h); x = c.x; y = c.y; } // template pages: keep them in reach
+    if (pan && su) overscroll((wantY - y) * zoom); // scrolling on past the last page adds a page
     cam.current = { x, y, zoom };
     if (su) setPageIdx(nearestPage(su, x + size.current.w / (2 * zoom), y + size.current.h / (2 * zoom)));
     setZoomPct(Math.round(zoom * 100));
@@ -493,6 +501,40 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (!su || !lastPageEmpty()) return;
     applySetup({ ...su, n: su.n - 1 }, () => setCam(cam.current.x, cam.current.y, cam.current.zoom));
   };
+  /** Scrolling on past the end of the last page (when it has something on it) adds a page. */
+  const lastPageHasContent = (): boolean => {
+    const su = SU.current;
+    if (!su) return false;
+    const r = pageRect(su.n - 1, su.h);
+    return index.current.query(r).some((s) => intersects(strokeBounds(s), r)) || [...items.current.values()].some((i) => intersects(itemBounds(i), r));
+  };
+  const overscroll = (px: number) => {
+    const su = SU.current;
+    if (!su || !getPrefs().autoAddPage || su.n >= MAX_PAGES) return;
+    if (px > 0 && !lastPageHasContent()) px = 0;       // an empty last page: write on it instead of adding another
+    const r = pushOver(over.current, px, performance.now());
+    over.current = r.s; setOverPct(r.pct);
+    window.clearTimeout(overTimer.current);
+    if (r.fire) { setOverPct(0); addPage(); }
+    else if (r.pct > 0) overTimer.current = window.setTimeout(() => setOverPct(0), OVER_GAP_MS);
+  };
+  /** Handwriting to text / math to LaTeX for the lasso selection. */
+  const startConvert = (kind: ConvertKind) => {
+    const sel = selRef.current, st = sel?.strokes.filter((s) => s.tool === "pen" && s.points.length) ?? [];
+    if (!st.length) return onNotice("Use the lasso to select some handwriting first.");
+    const bs = st.map(strokeBounds);
+    setConv({ kind, strokes: st, box: { minX: Math.min(...bs.map((b) => b.minX)), minY: Math.min(...bs.map((b) => b.minY)), maxX: Math.max(...bs.map((b) => b.maxX)), maxY: Math.max(...bs.map((b) => b.maxY)) } });
+  };
+  const insertConverted = (text: string, replace: boolean) => {
+    const c = conv; if (!c || !text.trim()) return;
+    const w = Math.max(160, c.box.maxX - c.box.minX), raw = { ...newText({ x: c.box.minX, y: c.box.minY }, text.trim()), w };
+    const su = SU.current, pp = su ? placeInPages(su, raw.x, raw.y, raw.w, 60) : null, it = pp ? { ...raw, x: r2(pp.x), y: r2(pp.y) } : raw;
+    commit({ removed: replace ? c.strokes : [], added: [], addedItems: [it] });
+    patch({ tool: "lasso" }); setSelection([], [it]); setConv(null);
+  };
+  /** Everything the Smart Notes panel may read (it reads it fresh each time). */
+  const smartStrokes = () => index.current.strokes();
+  const smartItems = () => [...items.current.values()];
   useEffect(() => { setSettings((s) => { const n = fitPalette(s, dark); if (n === s) return s; saveSettings(n); return n; }); }, [dark]); // dark paper: light ink colours (same slots)
 
   // ---------- preview picture for the note list ----------
@@ -533,7 +575,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
       e.preventDefault();
       const r = cv.getBoundingClientRect(), c = cam.current;
       if (e.ctrlKey || e.metaKey) zoomAt(e.clientX - r.left, e.clientY - r.top, c.zoom * Math.exp(-e.deltaY * 0.01));
-      else setCam(c.x + e.deltaX / c.zoom, c.y + e.deltaY / c.zoom, c.zoom);
+      else setCam(c.x + e.deltaX / c.zoom, c.y + e.deltaY / c.zoom, c.zoom, true, true);
     };
     cv.addEventListener("wheel", onWheel, { passive: false });
     const typing = (t: EventTarget | null) => t instanceof HTMLElement && /INPUT|TEXTAREA|SELECT/.test(t.tagName);
@@ -769,7 +811,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     }
     if (pan.current && e.pointerId === pan.current.id) {
       const l = local(e), p = pan.current.last;
-      setCam(c.x - (l.x - p.x) / c.zoom, c.y - (l.y - p.y) / c.zoom, c.zoom);
+      setCam(c.x - (l.x - p.x) / c.zoom, c.y - (l.y - p.y) / c.zoom, c.zoom, true, true);
       pan.current.last = l;
       return;
     }
@@ -777,7 +819,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (t === "touch" && prev) {
       const l = local(e);
       touches.current.set(e.pointerId, l);
-      if (touches.current.size === 1) setCam(c.x - (l.x - prev.x) / c.zoom, c.y - (l.y - prev.y) / c.zoom, c.zoom);
+      if (touches.current.size === 1) setCam(c.x - (l.x - prev.x) / c.zoom, c.y - (l.y - prev.y) / c.zoom, c.zoom, true, true);
       else if (pinch.current) {
         const n = measure(), p = pinch.current, w = toWorld(c, p.mid.x, p.mid.y), z = clampZoom(c.zoom * n.dist / p.dist);
         setCam(w.x - n.mid.x / z, w.y - n.mid.y / z, z);
@@ -882,7 +924,10 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   return (
     <div className="ink-root">
       <AudioBar recs={recs} audio={audio} onStart={startRecording} onStop={stopRecording} onDelete={removeRec} onError={onError} />
-      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} dark={dark} rec={rec} lib={{ open: () => setLibTab(lastLibTab.current) }} onFont={chooseFont} focus={{ on: focus, toggle: () => setFocus((f) => !f) }} tpl={{ pages: setup?.n ?? 0, canRemove: lastPageEmpty(), onPick: pickTpl, onAdd: addPage, onRemove: removePage }} plugin={{ tools: plugins.tools(), buttons: plugins.buttons(), hasCommands: plugins.commands().length > 0, onButton: (p, id) => runPlugin(() => plugins.clickButton(p, id)), onCommands: runCommands }} />
+      {overPct > 0 && <div className="over-hint" role="status"><span>Keep scrolling to add a page</span><i style={{ width: `${Math.round(overPct * 100)}%` }} /></div>}
+      {smartOpen && <SmartPanel fs={fs} notePath={notePath} audio={audio} recs={recs} getStrokes={smartStrokes} getItems={smartItems} onClose={() => setSmartOpen(false)} onInsertText={(t) => insertText(t)} onNotice={onNotice} />}
+      {conv && <ConvertDialog kind={conv.kind} strokes={conv.strokes} onInsert={insertConverted} onClose={() => setConv(null)} />}
+      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} dark={dark} rec={rec} smart={{ on: smartOpen, toggle: () => setSmartOpen(!smartOpen) }} convert={{ can: !!selRef.current?.strokes.some((s) => s.tool === "pen"), run: startConvert }} lib={{ open: () => setLibTab(lastLibTab.current) }} onFont={chooseFont} focus={{ on: focus, toggle: () => setFocus((f) => !f) }} tpl={{ pages: setup?.n ?? 0, canRemove: lastPageEmpty(), onPick: pickTpl, onAdd: addPage, onRemove: removePage }} plugin={{ tools: plugins.tools(), buttons: plugins.buttons(), hasCommands: plugins.commands().length > 0, onButton: (p, id) => runPlugin(() => plugins.clickButton(p, id)), onCommands: runCommands }} />
       <input ref={fileEl} type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" multiple hidden
         onChange={(e) => { [...(e.target.files ?? [])].forEach((f) => addFile(f)); e.target.value = ""; }} />
       <div className="ink-wrap" ref={wrap}

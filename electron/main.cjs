@@ -72,6 +72,53 @@ ipcMain.handle("fs:appendBytes", async (_e, r, p, data) => {
 });
 // Microphone: only our own window may use it; macOS asks the user the first time.
 // the canvas puts a short marker on the system clipboard when you copy a selection, so paste knows it is ours
+// ---- Smart Notes: requests to the AI service, sent from here so the page is not limited by browser cross-origin rules ----
+const aiAborts = new Map();
+const aiUrlOk = (u) => {
+  try {
+    const p = new URL(u);
+    if (p.protocol === "https:") return true;
+    if (p.protocol !== "http:") return false;
+    const h = p.hostname.replace(/^\[|\]$/g, "");
+    return h === "localhost" || h === "::1" || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h.endsWith(".local"); // http only for this computer / local network
+  } catch { return false; }
+};
+const AI_MAX_REPLY = 8 * 1024 * 1024;
+ipcMain.handle("ai:fetch", async (e, id, spec, stream) => {
+  if (typeof id !== "string" || !spec || typeof spec.url !== "string" || !aiUrlOk(spec.url)) return { status: 0, ok: false, text: "Blocked: the address must be https:// (or http:// for a service on this computer)." };
+  const ac = new AbortController();
+  aiAborts.set(id, ac);
+  try {
+    let body = spec.body;
+    const headers = { ...(spec.headers || {}) };
+    if (spec.form) {
+      const fd = new FormData();
+      for (const [k, v] of Object.entries(spec.form.fields || {})) fd.append(k, String(v));
+      fd.append(spec.form.file.field, new Blob([spec.form.file.bytes], { type: spec.form.file.type }), spec.form.file.name);
+      body = fd;
+      for (const k of Object.keys(headers)) if (k.toLowerCase() === "content-type") delete headers[k];
+    }
+    const res = await net.fetch(spec.url, { method: spec.method === "GET" ? "GET" : "POST", headers, body, signal: ac.signal });
+    if (stream && res.ok && res.body) {
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > AI_MAX_REPLY) { ac.abort(); break; }
+        if (!e.sender.isDestroyed()) e.sender.send("ai:chunk", id, dec.decode(value, { stream: true }));
+      }
+      return { status: res.status, ok: true, text: "" };
+    }
+    const text = await res.text();
+    return { status: res.status, ok: res.ok, text: text.length > AI_MAX_REPLY ? text.slice(0, AI_MAX_REPLY) : text };
+  } catch (err) {
+    if (ac.signal.aborted) return { status: 0, ok: false, text: "cancelled" };
+    return { status: 0, ok: false, text: `Couldn't reach ${(() => { try { return new URL(spec.url).host; } catch { return "the service"; } })()}: ${err && err.message ? err.message : String(err)}` };
+  } finally { aiAborts.delete(id); }
+});
+ipcMain.handle("ai:abort", (_e, id) => { const a = aiAborts.get(id); if (a) a.abort(); });
 ipcMain.handle("clip:write", (_e, text) => { if (typeof text === "string" && text.length < 200) clipboard.writeText(text); });
 // ---------- updates: look at the latest GitHub release, download the installer for this system, check its checksum ----------
 ipcMain.handle("update:version", () => app.getVersion());

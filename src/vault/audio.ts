@@ -21,6 +21,8 @@ export class Recorder {
   private chain: Promise<void> = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
   constructor(private fs: VaultAdapter, private emit: () => void) {}
+  /** The open microphone while recording (live transcription listens to it too). */
+  get micStream(): MediaStream | null { return this.state === "recording" ? this.stream : null; }
   elapsed() { return this.state === "recording" ? Math.round(performance.now() - this.t0) : 0; }
 
   async start(): Promise<Recording> {
