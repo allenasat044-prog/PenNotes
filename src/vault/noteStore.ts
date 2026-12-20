@@ -10,7 +10,8 @@ export interface SessionOpts { flushMs?: number; compactLines?: number; compactB
 const isStamp = (it: unknown) => (it as { k?: string }).k === "stamp"; // the removed brush-stamp item kind
 export interface OpenInfo { strokes: Stroke[]; items: Item[]; recordings: Recording[]; view?: View; setup: PageSetup | null }
 /** One undoable edit. Strokes and items are immutable: an edit removes old objects and adds new ones (an item may keep its id). */
-export type Op = { removed: Stroke[]; added: Stroke[]; removedItems?: Item[]; addedItems?: Item[] };
+/** One edit. The page fields are only used in the undo history (a page operation also changes the pages of the note); they are not written to the journal. */
+export type Op = { removed: Stroke[]; added: Stroke[]; removedItems?: Item[]; addedItems?: Item[]; setupFrom?: PageSetup | null; setupTo?: PageSetup | null };
 
 const closing = new Map<string, Promise<void>>();
 const uid = () => crypto.randomUUID();

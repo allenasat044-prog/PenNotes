@@ -13,10 +13,11 @@ export const pagesBounds = (g: Geo): Rect => ({ minX: 0, minY: 0, maxX: PAGE_W, 
 /** A note's page setup read from disk or a plugin: anything unusable means "no template" (the unlimited canvas). */
 export function normalizeSetup(raw: unknown): PageSetup | null {
   if (!raw || typeof raw !== "object") return null;
-  const { t, n, h } = raw as { t?: unknown; n?: unknown; h?: unknown };
+  const { t, n, h, bm } = raw as { t?: unknown; n?: unknown; h?: unknown; bm?: unknown };
   if (typeof t !== "string" || !t || t.length > 60 || typeof n !== "number" || !Number.isFinite(n)) return null;
   const out: PageSetup = { t, n: Math.min(MAX_PAGES, Math.max(1, Math.floor(n))) };
   if (typeof h === "number" && Number.isFinite(h) && h >= MIN_PAGE_H && h <= MAX_PAGE_H && Math.round(h) !== PAGE_H) out.h = Math.round(h); // only stored when it differs from A4
+  if (Array.isArray(bm)) { const ok = [...new Set(bm.filter((v): v is number => Number.isInteger(v) && v >= 0 && v < out.n))].sort((a, b) => a - b); if (ok.length) out.bm = ok; }
   return out;
 }
 

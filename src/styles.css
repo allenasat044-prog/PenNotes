@@ -307,3 +307,29 @@ body.focus-mode .nb-main .note{height:100vh}
 .sp-opt.right,.sp-opt.wrong{opacity:1!important}
 .dlg input[type=checkbox],.smart input[type=checkbox]{width:auto;flex:none}
 .dlg .sp-check{display:flex;gap:8px;align-items:center;font-size:14px}
+
+/* ---- page sidebar ---- */
+.pgpanel{position:absolute;top:70px;right:12px;bottom:12px;width:min(300px,calc(100% - 24px));z-index:30;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,.4);overflow:hidden}
+.pgpanel header{display:flex;align-items:center;gap:8px;padding:12px 14px}
+.pgpanel .ico{border:0}
+.pg-tools{display:flex;flex-direction:column;gap:8px;padding:0 12px 8px}
+.pg-search{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--paper)}.pg-search input{flex:1;min-width:0;border:0;background:transparent;color:inherit;font:inherit;outline:none;user-select:text}
+.pg-filter{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:inherit;font:inherit;font-size:17px;font-weight:700;cursor:pointer;padding:2px 4px;border-radius:8px}.pg-filter:hover{background:var(--hover)}
+.pg-list{flex:1;overflow:auto;padding:8px 14px 14px;display:grid;grid-template-columns:1fr;gap:16px;align-content:start}.pg-list.small{grid-template-columns:1fr 1fr;gap:12px}
+.pg{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px}
+.pg-thumb{position:relative;display:block;width:100%;padding:0;border:3px solid transparent;border-radius:10px;background:#fff;overflow:hidden;cursor:pointer;line-height:0}
+.pg.cur .pg-thumb{border-color:var(--acc)}.pg.picked .pg-thumb{border-color:#4b8bff}
+.pg-thumb img{width:100%;height:auto;display:block;pointer-events:none}
+.pg-wait{display:block;width:100%;aspect-ratio:794/1123;background:linear-gradient(90deg,#e9e9ee,#f6f6f8,#e9e9ee);background-size:200% 100%;animation:shimmer 1.4s linear infinite}@keyframes shimmer{to{background-position:-200% 0}}@media (prefers-reduced-motion:reduce){.pg-wait{animation:none}}
+.pg-check{position:absolute;left:8px;top:8px;width:24px;height:24px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#fff;line-height:1}.pg-check.on{background:#4b8bff;border-color:#4b8bff}
+.pg-bm{position:absolute;right:8px;top:0;border:0;background:transparent;color:#6b6b73;padding:0;cursor:pointer;line-height:0;opacity:.8}.pg-bm.on{color:#2b2b30;opacity:1}.pg-bm:hover{opacity:1}
+.pg-more{position:absolute;left:8px;top:8px;width:28px;height:28px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;display:none;align-items:center;justify-content:center;cursor:pointer;padding:0}.pg:hover .pg-more,.pg-more:focus-visible{display:flex}
+.pg-num{font-size:13px;color:var(--mute)}.pg.cur .pg-num{color:var(--ink);font-weight:700}
+.pg-none,.pg-empty p{margin:0}.pg-none{padding:8px 2px}
+.pg-empty{display:flex;flex-direction:column;gap:12px;padding:8px 14px}
+.pgpanel footer{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
+.pg-select{flex:1;border:1px solid var(--line);background:var(--paper);color:var(--acc);font:inherit;font-weight:700;border-radius:12px;padding:10px 14px;text-align:left;cursor:pointer}.pg-select.on{background:var(--acc);color:var(--accink);border-color:var(--acc);text-align:center;flex:none}
+.pg-size{border:1px solid var(--line);background:transparent;color:inherit;border-radius:12px;padding:9px;cursor:pointer;line-height:0}.pg-size[aria-pressed=true]{background:var(--hover)}
+.pg-batch{flex:1;display:flex;align-items:center;gap:6px;font-size:13px}.pg-batch button{border:1px solid var(--line);background:transparent;color:inherit;border-radius:8px;padding:6px;cursor:pointer;line-height:0}.pg-batch button:disabled{opacity:.4;cursor:default}
+.pgpanel input[type=search]::-webkit-search-cancel-button{cursor:pointer}
+.pg-batch{gap:4px}.pg-batch>span:first-child{white-space:nowrap;font-size:12px}.pg-batch button{padding:5px}.pgpanel footer .pg-select.on{padding:9px 12px}

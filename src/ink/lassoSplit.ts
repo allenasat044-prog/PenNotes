@@ -1,4 +1,4 @@
-import type { Item, Stroke, StrokePoint } from "../vault/types";
+import type { Item, PageSetup, Stroke, StrokePoint } from "../vault/types";
 import type { Rect } from "./bounds";
 import { densify, pointInPoly } from "./edit";
 
@@ -56,7 +56,8 @@ export function itemMostlyInside(b: Rect, poly: Poly, box: Rect = polyBounds(pol
   return n >= (N * N) / 2;
 }
 
-export interface Op { removed: Stroke[]; added: Stroke[]; removedItems?: Item[]; addedItems?: Item[] }
+/** One undo step. `setupFrom` / `setupTo` are set when the step also changes the pages of the note (a page was added, deleted, moved...). */
+export interface Op { removed: Stroke[]; added: Stroke[]; removedItems?: Item[]; addedItems?: Item[]; setupFrom?: PageSetup | null; setupTo?: PageSetup | null }
 /** One history step that does `first` and then `second` (undo restores the state before `first`). */
 export function composeOps(first: Op, second: Op): Op {
   const firstAdded = new Set(first.added), secondRemoved = new Set(second.removed);

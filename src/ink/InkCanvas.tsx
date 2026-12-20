@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import type { ImageItem, Item, PageSetup, PdfPageItem, Recording, Stroke, TextItem, View } from "../vault/types";
 import type { AudioService } from "../vault/audio";
@@ -35,11 +35,15 @@ import { StrokeInput, tiltFactor } from "./penInput";
 import { OVER_GAP_MS, newOver, pushOver } from "../ai/overscroll";
 import { chatReady, getAi } from "../ai/config";
 import SmartPanel from "../ui/SmartPanel";
+import PagesPanel from "../ui/PagesPanel";
+import { assignToPages, layoutAdd, layoutClear, layoutDelete, layoutDuplicate, layoutMove, layoutPaste, pageSig, pageText, relayout, toClip, toggleBookmark, type ClipPage, type PageAction, type Src } from "./pageOps";
 import ConvertDialog, { type ConvertKind } from "../ui/ConvertDialog";
 import type { VaultAdapter } from "../vault/adapter";
 
 /** What Copy / Cut put aside (shared by all notes, so you can paste into another note). */
 let clipboard: { id: string; strokes: Stroke[]; items: Item[]; n: number } | null = null;
+/** Pages copied or cut in the page sidebar (kept while the app is open, so they can be pasted into another note). */
+let pageClipboard: ClipPage[] | null = null;
 const CLIP = "pennotes-clip:";
 const MAX_HIST = 300, ACCENT = "#2554d6";
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -124,6 +128,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const selRef = useRef<{ strokes: Stroke[]; items: Item[]; box: Rect } | null>(null);
   const splitOp = useRef<Op | null>(null); // strokes cut by the lasso, kept apart while selected; undone again if you drop the selection without doing anything
   const [selCount, setSelCount] = useState(0);
+  const [pagesOpen, setPagesOpen] = useState(false), [clipN, setClipN] = useState(pageClipboard?.length ?? 0);
   const [smartOpen, setSmartOpen] = useState(false), [conv, setConv] = useState<{ kind: ConvertKind; strokes: Stroke[]; box: Rect } | null>(null);
   const over = useRef(newOver()), overTimer = useRef<number>(), [overPct, setOverPct] = useState(0);
   const hover = useRef<Pt | null>(null);
@@ -135,7 +140,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const space = useRef(false);
   // history
   const hist = useRef<{ u: Op[]; r: Op[] }>({ u: [], r: [] });
-  const [, setVer] = useState(0);
+  const [ver, setVer] = useState(0); // changes whenever the content changes (re-renders things that depend on it)
   const api = useRef<{ undo(): void; redo(): void; del(): void; selectAll(): void; copy(): void; cut(): void; dropSelection(): void; tool(t: ToolName): void; image(b: Blob, at?: Pt): void; file(f: File, at?: Pt): void; text(t: string): void; finish(): void; stopRec(): Promise<void>; addStrokes(l: Stroke[]): void }>(null!);
 
   const baseCtx = () => baseEl.current!.getContext("2d")!;
@@ -259,7 +264,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     setVer((v) => v + 1);
   };
   const commit = (op: Op, indexDone = false) => {
-    if (!op.removed.length && !op.added.length && !op.removedItems?.length && !op.addedItems?.length) return;
+    const content = hasContent(op);
+    if (!content && op.setupTo === undefined) return;
     let step = op;
     const ps = splitOp.current;
     if (ps) { // the lasso cut some strokes: if this action works on the selected pieces, cut + action are ONE undo step
@@ -269,9 +275,13 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     hist.current.u.push(step);
     if (hist.current.u.length > MAX_HIST) hist.current.u.shift();
     hist.current.r = [];
-    onOpRef.current(op); // -> NoteSession journal
+    if (content) onOpRef.current(plainOp(op)); // -> NoteSession journal
+    if (op.setupTo !== undefined) applySetup(op.setupTo, keepView); // the step also changed the pages (page sidebar)
     changed();
   };
+  const hasContent = (op: Op) => !!(op.removed.length || op.added.length || op.removedItems?.length || op.addedItems?.length);
+  const plainOp = (op: Op): Op => { const { setupFrom, setupTo, ...rest } = op; void setupFrom; void setupTo; return rest; };
+  const keepView = () => setCam(cam.current.x, cam.current.y, cam.current.zoom);
   const revertSplit = () => { // put the strokes the lasso cut back together (exact originals)
     const op = splitOp.current;
     if (!op) return;
@@ -280,8 +290,8 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     onOpRef.current({ removed: op.added, added: op.removed });
     changed();
   };
-  const undo = () => { if (splitOp.current) { revertSplit(); setSelection(null); } const op = hist.current.u.pop(); if (!op) return; idxApply(op.added, op.removed, op.addedItems, op.removedItems); hist.current.r.push(op); onOpRef.current({ removed: op.added, added: op.removed, removedItems: op.addedItems, addedItems: op.removedItems }); changed(); };
-  const redo = () => { if (splitOp.current) { revertSplit(); setSelection(null); } const op = hist.current.r.pop(); if (!op) return; idxApply(op.removed, op.added, op.removedItems, op.addedItems); hist.current.u.push(op); onOpRef.current(op); changed(); };
+  const undo = () => { if (splitOp.current) { revertSplit(); setSelection(null); } const op = hist.current.u.pop(); if (!op) return; idxApply(op.added, op.removed, op.addedItems, op.removedItems); hist.current.r.push(op); if (op.setupTo !== undefined) applySetup(op.setupFrom ?? null, keepView); if (hasContent(op)) onOpRef.current({ removed: op.added, added: op.removed, removedItems: op.addedItems, addedItems: op.removedItems }); changed(); };
+  const redo = () => { if (splitOp.current) { revertSplit(); setSelection(null); } const op = hist.current.r.pop(); if (!op) return; idxApply(op.removed, op.added, op.removedItems, op.addedItems); hist.current.u.push(op); if (hasContent(op)) onOpRef.current(plainOp(op)); if (op.setupTo !== undefined) applySetup(op.setupTo, keepView); changed(); };
   const deleteSel = () => { const sel = selRef.current; if (sel) commit({ removed: sel.strokes, added: [], removedItems: sel.items, addedItems: [] }); };
   // ---------- copy / cut / paste / select all (for the selection) ----------
   const copySel = (setText?: (t: string) => void): boolean => {
@@ -501,6 +511,44 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (!su || !lastPageEmpty()) return;
     applySetup({ ...su, n: su.n - 1 }, () => setCam(cam.current.x, cam.current.y, cam.current.zoom));
   };
+  // ---------- page sidebar ----------
+  const pageAction = (a: PageAction, pages: number[]) => {
+    const su = SU.current;
+    if (!su || !pages.length) return;
+    if (editRef.current) finishEdit();
+    const all = assignToPages(su, index.current.list(), [...items.current.values()]);
+    const ps = [...new Set(pages)].filter((i) => i >= 0 && i < su.n).sort((x, y) => x - y);
+    if (!ps.length) return;
+    const first = ps[0], last = ps[ps.length - 1], many = ps.length > 1;
+    let layout: Src[] | null = null, goto: number | null = null, say = "";
+    switch (a) {
+      case "add": layout = layoutAdd(su.n, last); goto = last + 1; say = "Page added."; break;
+      case "duplicate": layout = layoutDuplicate(su.n, ps); goto = last + 1; say = many ? "Pages duplicated." : "Page duplicated."; break;
+      case "copy": pageClipboard = toClip(su, all, ps); setClipN(pageClipboard.length); onNotice(many ? `${ps.length} pages copied.` : "Page copied."); return;
+      case "cut": pageClipboard = toClip(su, all, ps); setClipN(pageClipboard.length); layout = layoutDelete(su.n, ps); goto = Math.max(0, first - (first >= su.n - ps.length ? 1 : 0)); say = (many ? "Pages cut." : "Page cut.") + " Undo brings it back."; break;
+      case "paste": if (!pageClipboard?.length) return; layout = layoutPaste(su.n, last, pageClipboard); goto = last + 1; say = pageClipboard.length > 1 ? "Pages pasted." : "Page pasted."; break;
+      case "clear": layout = layoutClear(su.n, ps); say = (many ? "Pages cleared." : "Page cleared.") + " Undo brings it back."; break;
+      case "delete": layout = layoutDelete(su.n, ps); goto = Math.max(0, first - (first >= su.n - ps.length ? 1 : 0)); say = (many ? "Pages deleted." : "Page deleted.") + " Undo brings it back."; break;
+      case "up": case "down": layout = layoutMove(su.n, ps, a === "up" ? -1 : 1); if (!layout) return; goto = first + (a === "up" ? -1 : 1); break;
+    }
+    if (!layout) return;
+    try { commit(relayout(su, all, layout).op); } catch (e) { return onNotice(e instanceof Error ? e.message : String(e)); }
+    setSelection(null);
+    if (goto !== null) goPage(goto);
+    if (say) onNotice(say);
+  };
+  const bookmarkPage = (i: number) => { const su = SU.current; if (su) applySetup(toggleBookmark(su, i), keepView); };
+  /** A picture of one page (template, writing and text) for the sidebar. */
+  const renderPageThumb = async (i: number): Promise<Uint8Array | null> => {
+    const su = SU.current;
+    if (!su || i >= su.n) return null;
+    const rect = pageRect(i, su.h), near = [...items.current.values()].filter((it) => intersects(itemBounds(it), rect));
+    await prepareAssets(near);
+    const bmp = await artBitmap(su.t);
+    const pages: PagesDraw = { rects: [rect], art: () => bmp, paper: templateOf(su.t).paper, desk: "#d5dae1" };
+    return renderPng({ pages, index: index.current, items: near, rect, scale: 280 / (rect.maxX - rect.minX), image: (src) => media.get(src), pdfPage: (it, px) => pdfs.renderPage(it, px) });
+  };
+  const pageInfos = useMemo(() => (pagesOpen && setup ? assignToPages(setup, index.current.list(), [...items.current.values()]).map((b) => ({ sig: pageSig(b), text: pageText(b) })) : []), [pagesOpen, setup, ver]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Scrolling on past the end of the last page (when it has something on it) adds a page. */
   const lastPageHasContent = (): boolean => {
     const su = SU.current;
@@ -925,9 +973,10 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     <div className="ink-root">
       <AudioBar recs={recs} audio={audio} onStart={startRecording} onStop={stopRecording} onDelete={removeRec} onError={onError} />
       {overPct > 0 && <div className="over-hint" role="status"><span>Keep scrolling to add a page</span><i style={{ width: `${Math.round(overPct * 100)}%` }} /></div>}
+      {pagesOpen && <PagesPanel su={setup} current={pageIdx} pages={pageInfos} clipPages={clipN} renderThumb={renderPageThumb} onGo={goPage} onAction={pageAction} onBookmark={bookmarkPage} onPickTemplate={() => void pickTpl()} onClose={() => setPagesOpen(false)} />}
       {smartOpen && <SmartPanel fs={fs} notePath={notePath} audio={audio} recs={recs} getStrokes={smartStrokes} getItems={smartItems} onClose={() => setSmartOpen(false)} onInsertText={(t) => insertText(t)} onNotice={onNotice} />}
       {conv && <ConvertDialog kind={conv.kind} strokes={conv.strokes} onInsert={insertConverted} onClose={() => setConv(null)} />}
-      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} dark={dark} rec={rec} smart={{ on: smartOpen, toggle: () => setSmartOpen(!smartOpen) }} convert={{ can: !!selRef.current?.strokes.some((s) => s.tool === "pen"), run: startConvert }} lib={{ open: () => setLibTab(lastLibTab.current) }} onFont={chooseFont} focus={{ on: focus, toggle: () => setFocus((f) => !f) }} tpl={{ pages: setup?.n ?? 0, canRemove: lastPageEmpty(), onPick: pickTpl, onAdd: addPage, onRemove: removePage }} plugin={{ tools: plugins.tools(), buttons: plugins.buttons(), hasCommands: plugins.commands().length > 0, onButton: (p, id) => runPlugin(() => plugins.clickButton(p, id)), onCommands: runCommands }} />
+      <Toolbar s={settings} patch={patch} canUndo={hist.current.u.length > 0} canRedo={hist.current.r.length > 0} undo={undo} redo={redo} selCount={selCount} del={deleteSel} onImage={() => fileEl.current?.click()} hasPdf={false} onExport={doExport} dark={dark} rec={rec} smart={{ on: smartOpen, toggle: () => { setSmartOpen(!smartOpen); setPagesOpen(false); } }} pagesBtn={{ on: pagesOpen, toggle: () => { setPagesOpen(!pagesOpen); setSmartOpen(false); } }} convert={{ can: !!selRef.current?.strokes.some((s) => s.tool === "pen"), run: startConvert }} lib={{ open: () => setLibTab(lastLibTab.current) }} onFont={chooseFont} focus={{ on: focus, toggle: () => setFocus((f) => !f) }} tpl={{ pages: setup?.n ?? 0, canRemove: lastPageEmpty(), onPick: pickTpl, onAdd: addPage, onRemove: removePage }} plugin={{ tools: plugins.tools(), buttons: plugins.buttons(), hasCommands: plugins.commands().length > 0, onButton: (p, id) => runPlugin(() => plugins.clickButton(p, id)), onCommands: runCommands }} />
       <input ref={fileEl} type="file" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.pdf" multiple hidden
         onChange={(e) => { [...(e.target.files ?? [])].forEach((f) => addFile(f)); e.target.value = ""; }} />
       <div className="ink-wrap" ref={wrap}
