@@ -403,3 +403,7 @@ Check the first automatic release on all three systems, then plugin CPU limits, 
 - Pen styles: each stroke stores its style id and its real width (size x style scale), so old strokes and the Fine pen draw exactly as before. Old brush stamps from earlier versions are dropped when the note is next saved.
 - Ink smoothing: [perfect-freehand](https://github.com/steveruizok/perfect-freehand). PDF reading: PDF.js. PDF writing: pdf-lib. Zip: fflate.
 - The toolbar icons and the app icon were drawn for this project.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/allenasat044-prog/assets/main/gifs/gold.gif" width="100%" height="250" alt="Banner">
+</p>
