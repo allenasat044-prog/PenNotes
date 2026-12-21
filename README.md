@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/allenasat044-prog/assets/main/gifs/ops.gif" width="100%" height="250" alt="Banner">
+  <img src="https://raw.githubusercontent.com/allenasat044-prog/assets/main/gifs/gold.gif" width="100%" height="250" alt="Banner">
 </p>
 
 # PenNotes
@@ -405,5 +405,5 @@ Check the first automatic release on all three systems, then plugin CPU limits, 
 - The toolbar icons and the app icon were drawn for this project.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/allenasat044-prog/assets/main/gifs/gold.gif" width="100%" height="250" alt="Banner">
+  <img src="https://raw.githubusercontent.com/allenasat044-prog/assets/main/gifs/ops.gif" width="100%" height="250" alt="Banner">
 </p>
