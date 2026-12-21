@@ -24,7 +24,7 @@ import { composeOps, itemMostlyInside, splitByLasso } from "./lassoSplit";
 import Icon from "../ui/icons";
 import LibraryDialog, { type LibraryTab } from "../ui/LibraryDialog";
 import { styledWidth } from "./penStyles";
-import { ensureFonts, familyFor, subscribeFonts } from "../fonts/registry";
+import { ensureFonts, familyFor, loadFont, subscribeFonts } from "../fonts/registry";
 import type { ShapeItem, StrokePoint } from "../vault/types";
 import { THUMB_W } from "../vault/thumbs";
 import { recognize } from "./shapes";
@@ -128,6 +128,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const selRef = useRef<{ strokes: Stroke[]; items: Item[]; box: Rect } | null>(null);
   const splitOp = useRef<Op | null>(null); // strokes cut by the lasso, kept apart while selected; undone again if you drop the selection without doing anything
   const [selCount, setSelCount] = useState(0);
+  const [audioBar, setAudioBar] = useState(false); // the audio player under the toolbar (opened by the Listen tool, or after a recording)
   const [pagesOpen, setPagesOpen] = useState(false), [clipN, setClipN] = useState(pageClipboard?.length ?? 0);
   const [smartOpen, setSmartOpen] = useState(false), [conv, setConv] = useState<{ kind: ConvertKind; strokes: Stroke[]; box: Rect } | null>(null);
   const over = useRef(newOver()), overTimer = useRef<number>(), [overPct, setOverPct] = useState(0);
@@ -329,6 +330,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   };
   // ---------- text editing ----------
   const startEdit = (e: Edit) => {
+    if (e.font) void loadFont(e.font); // typed text uses the chosen font from the first letter (a font is only loaded when needed)
     editRef.current = e;
     hiddenItems.current = e.orig ? new Set([e.orig]) : null;
     setSelection(null); setEditing(e); scheduleBase();
@@ -343,7 +345,13 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     else if (text !== e.orig.text || e.w !== e.orig.w || (e.font ?? "") !== (e.orig.font ?? "")) commit({ removed: [], added: [], removedItems: [e.orig], addedItems: [{ ...e.orig, text, w: e.w, font: e.font || undefined }] });
     scheduleBase();
   };
-  const newText = (at: Pt, text = ""): TextItem => ({ id: crypto.randomUUID(), k: "text", x: r2(at.x), y: r2(at.y), w: 300, text, size: S.current.textSize, color: S.current.textColor, ...(S.current.textFont ? { font: S.current.textFont } : {}) });
+  /** A new text starts at the tap and runs to the right side of the page (or 640 wide on a free canvas). */
+  const textWidthAt = (at: Pt): number => {
+    const su = SU.current, pi = su ? pageAt(su, at.x, at.y) : -1;
+    const right = su && pi >= 0 ? pageRect(pi, su.h).maxX - 40 : at.x + 640;
+    return Math.round(Math.max(160, Math.min(960, right - at.x)));
+  };
+  const newText = (at: Pt, text = ""): TextItem => ({ id: crypto.randomUUID(), k: "text", x: r2(at.x), y: r2(at.y), w: textWidthAt(at), text, size: S.current.textSize, color: S.current.textColor, ...(S.current.textFont ? { font: S.current.textFont } : {}) });
   const insertText = (text: string) => {
     const c = cam.current, raw = newText(toWorld(c, size.current.w / 2 - 150 * c.zoom, size.current.h / 2 - 20 * c.zoom), text.trim());
     const su = SU.current, pp = su ? placeInPages(su, raw.x, raw.y, raw.w, 60) : null, it = pp ? { ...raw, x: r2(pp.x), y: r2(pp.y) } : raw;
@@ -380,7 +388,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const replaceRec = (r: Recording) => { setRecs((x) => x.map((y) => (y.id === r.id ? r : y))); onRec({ remove: [r.id], add: [r] }); };
   const removeRec = (id: string) => { if (audio.player.rec?.id === id) audio.player.exit(); setRecs((x) => x.filter((y) => y.id !== id)); onRec({ remove: [id] }); };
   const startRecording = async () => { try { addRec(await audio.recorder.start()); } catch (e) { onError(e instanceof Error ? e.message : String(e)); } };
-  const stopRecording = async () => { const fin = await audio.recorder.stop(); if (fin) replaceRec(fin); };
+  const stopRecording = async () => { const fin = await audio.recorder.stop(); if (fin) { replaceRec(fin); setAudioBar(true); } }; // the new recording appears in the player, ready to play
   /** Listen tool: tap writing -> jump the recording to the moment that stroke was written. */
   const listenAt = async (w: Pt) => {
     const tol = 10 / cam.current.zoom;
@@ -389,7 +397,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (!hit) return onNotice("Tap on ink to hear what was said when it was written.");
     const t = nearestPointTime(hit, w.x, w.y), rec = recordingAt(recsRef.current, t);
     if (!rec) return onNotice("That writing wasn't made during a recording.");
-    try { await audio.player.load(rec); audio.player.seek(Math.max(0, offsetMs(rec, t) - 300)); await audio.player.play(); onNotice(""); }
+    try { await audio.player.load(rec); audio.player.seek(Math.max(0, offsetMs(rec, t) - 300)); await audio.player.play(); setAudioBar(true); onNotice(""); }
     catch (e) { onError(e instanceof Error ? e.message : String(e)); }
   };
   const insertPdf = async (file: Blob, at?: Pt) => {
@@ -474,8 +482,9 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   };
   const [libTab, setLibTab] = useState<LibraryTab | null>(null);
   const lastLibTab = useRef<LibraryTab>("fonts");
-  const chooseFont = (id: string) => { patch({ textFont: id }); const e = editRef.current; if (e) { editRef.current = { ...e, font: id || undefined }; setEditing(editRef.current); } };
+  const chooseFont = (id: string) => { if (id) void loadFont(id); patch({ textFont: id }); const e = editRef.current; if (e) { editRef.current = { ...e, font: id || undefined }; setEditing(editRef.current); } };
   useEffect(() => subscribeFonts(() => scheduleBase()), []); // fonts that finished loading
+  useEffect(() => { if (settings.tool === "listen" && recsRef.current.length) setAudioBar(true); }, [settings.tool]); // the Listen tool brings up the player
 
   const pickTpl = async (chosen?: string) => {
     if (editRef.current) finishEdit();
@@ -781,7 +790,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
       const su = SU.current; let at = { x: w.x, y: w.y };
       if (!hit && su) { if (pageAt(su, w.x, w.y) < 0) return; at = placeInPages(su, w.x, w.y, 300, 40); } // new text boxes start on a page, fully inside it
       startEdit(hit ? { id: hit.id, x: hit.x, y: hit.y, w: hit.w, size: hit.size, color: hit.color, text: hit.text, font: hit.font, orig: hit }
-        : { id: crypto.randomUUID(), x: r2(at.x), y: r2(at.y), w: 300, size: S.current.textSize, color: S.current.textColor, text: "", font: S.current.textFont || undefined, orig: null });
+        : { id: crypto.randomUUID(), x: r2(at.x), y: r2(at.y), w: textWidthAt(at), size: S.current.textSize, color: S.current.textColor, text: "", font: S.current.textFont || undefined, orig: null });
       return;
     }
 
@@ -951,13 +960,6 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
     if (touches.current.size < 2) pinch.current = null;
   };
 
-  const resizeTextTo = (worldX: number) => { // drag handle on the right edge of the text box being edited
-    const e = editRef.current;
-    if (!e) return;
-    const su = SU.current, max = su ? pageRect(nearestPage(su, e.x, e.y), su.h).maxX - e.x : 4000;
-    editRef.current = { ...e, w: Math.round(Math.min(max, Math.max(60, worldX - e.x))) };
-    setEditing(editRef.current);
-  };
   useEffect(() => { const t = taRef.current; if (t) { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; } }, [editing?.text, editing?.id, editing?.w, zoomPct]);
   useEffect(() => {
     if (!editing) return;
@@ -971,7 +973,7 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
   const c0 = cam.current;
   return (
     <div className="ink-root">
-      <AudioBar recs={recs} audio={audio} onStart={startRecording} onStop={stopRecording} onDelete={removeRec} onError={onError} />
+      <AudioBar recs={recs} audio={audio} open={audioBar} onClose={() => { audio.player.pause(); audio.player.exit(); setAudioBar(false); }} onStop={stopRecording} onDelete={removeRec} onError={onError} />
       {overPct > 0 && <div className="over-hint" role="status"><span>Keep scrolling to add a page</span><i style={{ width: `${Math.round(overPct * 100)}%` }} /></div>}
       {pagesOpen && <PagesPanel su={setup} current={pageIdx} pages={pageInfos} clipPages={clipN} renderThumb={renderPageThumb} onGo={goPage} onAction={pageAction} onBookmark={bookmarkPage} onPickTemplate={() => void pickTpl()} onClose={() => setPagesOpen(false)} />}
       {smartOpen && <SmartPanel fs={fs} notePath={notePath} audio={audio} recs={recs} getStrokes={smartStrokes} getItems={smartItems} onClose={() => setSmartOpen(false)} onInsertText={(t) => insertText(t)} onNotice={onNotice} />}
@@ -992,18 +994,11 @@ export default function InkCanvas({ initial, initialItems, recordings, audio, me
           onDoubleClick={(e) => { const w = worldOf(e), hit = hitItem(items.current.values(), w.x, w.y, "text") as TextItem | null; if (hit) startEdit({ id: hit.id, x: hit.x, y: hit.y, w: hit.w, size: hit.size, color: hit.color, text: hit.text, orig: hit }); }}
           onPointerLeave={() => { hover.current = null; scheduleLive(); }} onContextMenu={(e) => e.preventDefault()} />
         {editing && (
-          <textarea ref={taRef} className="ink-text" rows={1} spellCheck={false} value={editing.text} aria-label="Text box"
-            style={{ left: (editing.x - c0.x) * c0.zoom, top: (editing.y - c0.y) * c0.zoom, width: editing.w * c0.zoom, fontSize: editing.size * c0.zoom, fontFamily: familyFor(editing.font), color: editing.color, ...(dark ? { background: "rgba(45,45,47,.92)" } : {}) }}
+          <textarea ref={taRef} className="ink-text" rows={1} spellCheck={false} value={editing.text} aria-label="Text"
+            style={{ left: (editing.x - c0.x) * c0.zoom, top: (editing.y - c0.y) * c0.zoom, width: editing.w * c0.zoom, fontSize: editing.size * c0.zoom, fontFamily: familyFor(editing.font), color: editing.color, caretColor: editing.color }}
             onChange={(e) => { editRef.current = { ...editRef.current!, text: e.target.value }; setEditing(editRef.current); }}
             onBlur={finishEdit}
             onKeyDown={(e) => { if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key === "Enter")) { e.preventDefault(); finishEdit(); } }} />
-        )}
-        {editing && (
-          <div className="ink-text-grip" role="separator" aria-orientation="vertical" aria-label="Drag to change the width of the text box" title="Drag to change the width of the text box"
-            style={{ left: (editing.x - c0.x + editing.w) * c0.zoom - 5, top: (editing.y - c0.y) * c0.zoom, height: Math.max(24, taRef.current?.offsetHeight ?? 24) }}
-            onMouseDown={(e) => e.preventDefault()} // keep the text box focused, or it would close
-            onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); }}
-            onPointerMove={(e) => { if (e.buttons) { const l = local(e); resizeTextTo(toWorld(cam.current, l.x, l.y).x); } }} />
         )}
         {setup && (
           <div className="nb-pager" role="group" aria-label="Pages">

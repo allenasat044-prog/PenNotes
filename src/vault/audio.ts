@@ -77,10 +77,13 @@ export class Player {
   private el = new Audio();
   private url: string | null = null;
   constructor(private fs: VaultAdapter, private emit: () => void) {
-    for (const ev of ["play", "pause", "ended", "seeked", "timeupdate"]) this.el.addEventListener(ev, () => this.emit());
+    for (const ev of ["play", "pause", "ended", "seeked", "timeupdate", "ratechange"]) this.el.addEventListener(ev, () => this.emit());
   }
   get playing() { return !this.el.paused && !this.el.ended; }
   get timeMs() { return this.el.currentTime * 1000; }
+  /** Playback speed (1 = normal). It stays when another recording is opened. */
+  get rate() { return this.el.defaultPlaybackRate; }
+  set rate(v: number) { const r = Math.min(3, Math.max(0.5, v)); this.el.defaultPlaybackRate = r; this.el.playbackRate = r; this.emit(); }
   /** Absolute time (same clock as Stroke.t0) the audio is currently at. */
   get at() { return this.rec ? this.rec.startedAt + this.timeMs : 0; }
 

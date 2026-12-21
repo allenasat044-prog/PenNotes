@@ -425,12 +425,14 @@ export default function App() {
         </div>
         <div className="foot">
           {updateInfo?.newer && <button className="update-banner" onClick={() => goView({ k: "settings" })} title="A newer version of PenNotes is available">⬆ Update available · v{updateInfo.latest}</button>}
-          {window.pen && <button onClick={() => window.pen!.vault.reveal()}>Show folder in Files</button>}
-          {window.pen && <button onClick={backup}>Back up vault to zip…</button>}
-          {window.pen && <button onClick={restore}>Restore from backup…</button>}
-          <button onClick={cleanup}>Clean up unused files…</button>
-          <button className={view.k === "plugins" ? "on" : ""} onClick={() => goView({ k: "plugins" })}>Plugins…</button>
-          <button onClick={() => changeVault().catch((e) => setError(msg(e)))}>Change notes folder…</button>
+          <div className="foot-icons" role="toolbar" aria-label="Vault tools">
+            {window.pen && <button className="ico" onClick={() => window.pen!.vault.reveal()} aria-label="Show folder in Files" title="Show folder in Files"><Icon name="folderOpen" size={22} /></button>}
+            {window.pen && <button className="ico" onClick={backup} aria-label="Back up vault to zip" title="Back up vault to zip…"><Icon name="download" size={22} /></button>}
+            {window.pen && <button className="ico" onClick={restore} aria-label="Restore from backup" title="Restore from backup…"><Icon name="upload" size={22} /></button>}
+            <button className="ico" onClick={cleanup} aria-label="Clean up unused files" title="Clean up unused files…"><Icon name="broom" size={22} /></button>
+            <button className={`ico${view.k === "plugins" ? " on" : ""}`} aria-pressed={view.k === "plugins"} onClick={() => goView({ k: "plugins" })} aria-label="Plugins" title="Plugins…"><Icon name="plug" size={22} /></button>
+            <button className="ico" onClick={() => changeVault().catch((e) => setError(msg(e)))} aria-label="Change notes folder" title="Change notes folder…"><Icon name="move" size={22} /></button>
+          </div>
         </div>
       </aside>
 

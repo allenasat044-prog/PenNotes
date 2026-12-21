@@ -40,9 +40,9 @@ Shapes look hand-drawn and can be selected, moved and scaled:
 
 ![Hand-drawn rectangles and stars, one star selected with a dashed box and corner handles](docs/images/screen-sketch-shapes.png)
 
-Text boxes with a handwriting font (the font list is in the toolbar, or open the Library):
+Typing on the page with a handwriting font (the font list is in the toolbar, or open the Library):
 
-![The text tool with the Sue Ellen Francisco font picked and a text box being edited](docs/images/screen-text-fonts.png)
+![The text tool with the Sue Ellen Francisco font picked and text being typed on the page](docs/images/screen-text-fonts.png)
 
 The Library: fonts (and templates) in one place, with "+ Add font..." for your own .ttf, .otf or .woff files:
 
@@ -63,10 +63,11 @@ Plugins add pen tools, toolbar buttons, commands and export formats; nothing run
 ## Features
 - **Ink:** pressure-sensitive pen and highlighter (perfect-freehand), eraser (part of stroke / whole stroke), hold-still-to-snap to a line or circle, palm rejection (fingers pan and pinch-zoom, pen and mouse draw), undo and redo.
 - **Precise selection:** the Select tool cuts strokes exactly along your loop. Only the part of a stroke inside the loop is selected; the rest stays where it is. Text boxes and pictures are selected when at least half of them is inside the loop. Move, scale, delete, cut, copy and paste work on that selection, and cutting + moving is one undo step.
-- **Text boxes you can resize:** double-click a text box (or create one) and drag the blue handle on its right edge to set the width; the text wraps to the new width.
+- **Typing right on the page:** with the Text tool, tap anywhere and type: there is no box or outline while you write, the page template shows through, and the text already looks the way it will in your chosen font. A new text runs from where you tapped to the right side of the page. Double-click existing text to edit it.
 - **Page templates:** 45 built-in pages: lined, grid and legal pad in white / yellow / dark, college-ruled and notebook papers, a brain-dump journal, a composition book, anatomy diagrams, autumn themes (Chuseok, Mid-Autumn, October, September) and landscape monthly / weekly / daily planners. Sizes: A4, US Letter, notebook and landscape. A template note is a finite page area: you can only write on the pages. Multiple pages per note, with a page navigator.
 - **Your own templates:** add a PDF (its first page) or a picture as a template. The page takes the proportions of the file (A4, Letter, landscape...), is stored in your notes folder and shows up under "My templates".
 - **Notability-style layout:** sidebar (search, Notes, Gallery, folders), a note list with preview pictures and Recents / Favorites tabs, and the note with a floating tool pill. The Gallery shows your folders as cards with previews of their notes. Every note and folder has copy, move and delete buttons.
+- **Sidebar tools as icons:** at the bottom of the sidebar a row of icons replaces the text links: show the folder in Files, back up the vault, restore from a backup, clean up unused files, plugins, and change the notes folder (the name shows when you hover).
 - **Menus with icons:** the note options (the "..." on a note, or right-click / long-press a note) open a small pop-up menu with an icon for each action: Rename, Favorite, Duplicate or copy to, Move to, Tags, Delete. Folders get Rename, Move to, Copy to, Color and Delete. The "..." above the note list has New folder and Sort by (a tick shows the active sort). The "..." inside a note has icons too (sidebar, add / remove page, plugin commands). Keyboard: arrow keys, Enter, Esc.
 - **Scroll to add pages:** on a page-template note, scrolling on past the last page (once it has writing on it) shows "Keep scrolling to add a page" and then adds one. One flick adds one page; switch it off in Settings.
 - **Pages sidebar:** the **Pages** button in the toolbar opens a sidebar with a real preview of every page (template, writing and text). Press a page to jump to it. The **...** on a page (or right-click it) opens: **Add page**, **Cut**, **Copy**, **Paste**, **Duplicate**, **Move up / down**, **Clear page** and **Delete**. Pages that are cut or copied can be pasted into another note too. **Select** lets you pick several pages and duplicate, copy, cut or delete them together. The bookmark on a page marks it; **All Pages / Bookmarked Pages** filters the list, the search box finds pages by their typed text, and the square button switches between large and small previews. Everything can be undone with Undo, including the page count, and bookmarks move with their pages. Notes without a page template (a free canvas) offer to choose one. A note can have up to 50 pages and always keeps at least one.
@@ -76,7 +77,7 @@ Plugins add pen tools, toolbar buttons, commands and export formats; nothing run
   - **Setting it up:** Settings > Smart Notes (AI), or the first time you open the panel. Chat, summaries, quizzes and handwriting use **Claude (Anthropic)** or any **OpenAI-style** service (OpenAI, Groq, OpenRouter, or Ollama / LM Studio running on your computer, which need no key). Transcription uses a Whisper-style service (OpenAI, Groq, or a local Whisper server), because Claude cannot transcribe audio. Handwriting needs a model that can see pictures. Requests are sent from the app itself; keys stay on this computer only (not in notes or backups). Nothing is sent until you press a Smart Notes button.
 - **Infinite canvas:** "Blank" notes have no page edge (zoom 2 % to 800 %), fast with 10,000+ strokes.
 - **PDF:** import PDFs, write on the pages, export the annotated PDF (ink stays vector).
-- **Audio:** record while you write, tap your writing with Listen to hear what was said at that moment.
+- **Audio (like Notability):** press the microphone to record; a red bar shows the time and a stop button, and the player opens when you stop. The Listen tool (speaker button) opens the player any time: recordings list, back 15 s, play / pause, forward 15 s, a position bar with the time played and the time left, speed (1x, 1.25x, 1.5x, 2x, 0.75x), a button to show all the writing again, and close. Tap your writing with Listen to hear what was said at that moment. Your writing is replayed in step with the audio.
 - **Library:** folders with colours, tags, favourites, full-text search (titles, tags, typed text), Ctrl/Cmd+K.
 - **Export:** PNG (whole note or what is on screen) and PDF; template notes export one A4 sheet per page.
 - **Safety:** every edit is journaled within about 150 ms (crash recovery), snapshots are replaced atomically, one-click zip backup and restore, clean-up of unused attachments.
